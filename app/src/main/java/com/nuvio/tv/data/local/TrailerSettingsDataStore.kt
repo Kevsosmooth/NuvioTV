@@ -4,8 +4,10 @@ import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
 import com.nuvio.tv.core.player.TrailerVideoPolicy
 import com.nuvio.tv.core.profile.ProfileManager
+import com.nuvio.tv.domain.feed.source.FeedWatchedMode
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flatMapLatest
@@ -34,6 +36,7 @@ class TrailerSettingsDataStore @Inject constructor(
     private val pauseOnScrollKey = booleanPreferencesKey("trailer_pause_on_scroll")
     private val allow4kKey = booleanPreferencesKey("trailer_allow_4k")
     private val subtitlesEnabledKey = booleanPreferencesKey("trailer_subtitles_enabled")
+    private val feedWatchedModeKey = stringPreferencesKey("trailer_feed_watched_mode")
 
     val settings: Flow<TrailerSettings> = profileManager.activeProfileId.flatMapLatest { pid ->
         factory.get(pid, FEATURE).data.map { prefs ->
@@ -43,7 +46,10 @@ class TrailerSettingsDataStore @Inject constructor(
                 playInBackground = prefs[playInBackgroundKey] ?: false,
                 pauseOnScroll = prefs[pauseOnScrollKey] ?: true,
                 allow4k = prefs[allow4kKey] ?: default4kTrailers,
-                subtitlesEnabled = prefs[subtitlesEnabledKey] ?: false
+                subtitlesEnabled = prefs[subtitlesEnabledKey] ?: false,
+                feedWatchedMode = FeedWatchedMode.entries
+                    .firstOrNull { it.name == prefs[feedWatchedModeKey] }
+                    ?: FeedWatchedMode.DEFAULT
             )
         }
     }
@@ -71,6 +77,10 @@ class TrailerSettingsDataStore @Inject constructor(
     suspend fun setSubtitlesEnabled(enabled: Boolean) {
         store().edit { it[subtitlesEnabledKey] = enabled }
     }
+
+    suspend fun setFeedWatchedMode(mode: FeedWatchedMode) {
+        store().edit { it[feedWatchedModeKey] = mode.name }
+    }
 }
 
 data class TrailerSettings(
@@ -79,5 +89,6 @@ data class TrailerSettings(
     val playInBackground: Boolean = false,
     val pauseOnScroll: Boolean = true,
     val allow4k: Boolean = true,
-    val subtitlesEnabled: Boolean = false
+    val subtitlesEnabled: Boolean = false,
+    val feedWatchedMode: FeedWatchedMode = FeedWatchedMode.DEFAULT
 )
