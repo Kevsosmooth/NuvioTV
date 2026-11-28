@@ -1,29 +1,33 @@
 package com.nuvio.tv.ui.screens.trailerfeed
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.Player
@@ -35,22 +39,26 @@ import com.nuvio.tv.LocalRootContentInset
 import com.nuvio.tv.R
 import com.nuvio.tv.domain.feed.session.FeedPhase
 import com.nuvio.tv.ui.components.LoadingIndicator
+import com.nuvio.tv.ui.navigation.RootRailVisibility
+import com.nuvio.tv.ui.theme.NuvioComponents
 import com.nuvio.tv.ui.theme.NuvioPrimitives
 import com.nuvio.tv.ui.theme.NuvioTheme
+import kotlinx.coroutines.delay
 
-private val InfoPanelWidth = 430.dp
-private val InfoPanelBottom = 64.dp
 private val CaptionsBottom = 44.dp
 private val CaptionsGap = 22.dp
 private val UpNextTop = 56.dp
 private val PlayIconCircle = 72.dp
 private val PlayIconGlyph = 30.dp
-private const val INFO_FADE_MS = 500
 private const val PLAY_ICON_ALPHA = 0.6f
+private const val RAIL_SLIDE_MS = 300
+private const val LOADING_SPINNER_DELAY_MS = 1_000L
 
 /**
  * The Trailer Feed screen, stateless: draws [state] over the feed [player] and reports every
  * button press and toast completion through [onIntent]. Remote keys are mapped by the route.
+ * While the side menu shows, the whole feed (video included) sits beside it; once the info first
+ * hides, the menu hides with it and the feed grows to full screen.
  */
 @Composable
 fun TrailerFeedContent(
@@ -59,18 +67,25 @@ fun TrailerFeedContent(
     onIntent: (TrailerFeedIntent) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    SideEffect { RootRailVisibility.hiddenByFeed = state.railHidden }
+    DisposableEffect(Unit) { onDispose { RootRailVisibility.hiddenByFeed = false } }
+    val railWidth = if (LocalRootContentInset.current > 0.dp) NuvioComponents.tokens.sidebar.legacyCollapsedWidth else 0.dp
+    val start by animateDpAsState(
+        targetValue = if (state.railHidden) 0.dp else railWidth,
+        animationSpec = tween(RAIL_SLIDE_MS),
+        label = "feedRailInset"
+    )
+    val grabber = remember { FeedFrameGrabber() }
     Box(modifier = modifier.fillMaxSize().background(NuvioTheme.colors.Background)) {
-        FeedVideoSurface(
-            player = player,
-            backdropUrl = state.item?.meta?.backdropUrl,
-            firstFrameShown = state.firstFrameShown
-        )
-        // Video stays full-bleed; the chrome starts after the collapsed side rail so it is never hidden under it.
-        Box(modifier = Modifier.fillMaxSize().padding(start = LocalRootContentInset.current)) {
+        Box(modifier = Modifier.fillMaxSize().padding(start = start).clipToBounds()) {
+            if (player != null) FeedVideoSurface(player = player, grabber = grabber, modifier = Modifier.fillMaxSize())
             when {
-                state.item != null -> FeedChrome(state = state, onIntent = onIntent)
-                state.phase == FeedPhase.EMPTY -> FeedMessage(text = stringResource(R.string.trailer_feed_empty), loading = false)
-                else -> FeedMessage(text = stringResource(R.string.trailer_feed_loading), loading = true)
+                state.item != null -> {
+                    FeedItemStage(state = state, grabber = grabber, onIntent = onIntent)
+                    FeedChrome(state = state)
+                }
+                state.phase == FeedPhase.EMPTY -> FeedEmptyMessage()
+                else -> FeedLoadingSpinner()
             }
             FeedToastHost(
                 toast = state.toast,
@@ -83,23 +98,11 @@ fun TrailerFeedContent(
     }
 }
 
+/** The chrome that stays put while titles slide: up-next chip, captions, play icon, progress bar. */
 @Composable
-private fun BoxScope.FeedChrome(state: TrailerFeedUiState, onIntent: (TrailerFeedIntent) -> Unit) {
-    val item = state.item ?: return
-    val showActions = state.mode == FeedMode.BUTTONS
-    val infoShown = state.infoVisible || showActions
+private fun BoxScope.FeedChrome(state: TrailerFeedUiState) {
+    val infoShown = state.infoVisible || state.mode == FeedMode.BUTTONS
     val edge = NuvioTheme.spacing.xxxl
-    AnimatedVisibility(
-        visible = infoShown,
-        enter = fadeIn(tween(INFO_FADE_MS)),
-        exit = fadeOut(tween(INFO_FADE_MS)),
-        modifier = Modifier
-            .align(Alignment.BottomStart)
-            .padding(start = edge, bottom = InfoPanelBottom)
-            .width(InfoPanelWidth)
-    ) {
-        FeedInfoPanel(item = item, showActions = showActions, inMyList = state.inMyList, onIntent = onIntent)
-    }
     val upNext = state.upNextName
     AnimatedVisibility(
         visible = upNext != null && infoShown,
@@ -168,17 +171,22 @@ private fun FeedPlayIconBadge(icon: FeedPlayIcon?, modifier: Modifier = Modifier
 
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun BoxScope.FeedMessage(text: String, loading: Boolean) {
-    Column(
-        modifier = Modifier.align(Alignment.Center),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.lg)
-    ) {
-        if (loading) LoadingIndicator()
-        Text(
-            text = text,
-            style = MaterialTheme.typography.titleMedium,
-            color = NuvioTheme.colors.TextSecondary
-        )
+private fun BoxScope.FeedEmptyMessage() {
+    Text(
+        text = stringResource(R.string.trailer_feed_empty),
+        style = MaterialTheme.typography.titleMedium,
+        color = NuvioTheme.colors.TextSecondary,
+        modifier = Modifier.align(Alignment.Center)
+    )
+}
+
+/** A cold feed stays blank; only a slow start (over a second) shows a small spinner. */
+@Composable
+private fun BoxScope.FeedLoadingSpinner() {
+    var show by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        delay(LOADING_SPINNER_DELAY_MS)
+        show = true
     }
+    if (show) LoadingIndicator(modifier = Modifier.align(Alignment.Center))
 }

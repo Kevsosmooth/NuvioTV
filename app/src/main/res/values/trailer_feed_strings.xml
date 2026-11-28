@@ -35,7 +35,6 @@
     <string name="trailer_feed_skip_back">-%1$d s</string>
     <string name="trailer_feed_up_next">Up next: %1$s</string>
 
-    <string name="trailer_feed_loading">Finding trailers for you…</string>
     <string name="trailer_feed_empty">No trailers to show right now</string>
 
     <string name="trailer_feed_cd_play">Play</string>

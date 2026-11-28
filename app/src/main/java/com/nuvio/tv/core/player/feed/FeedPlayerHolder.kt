@@ -234,7 +234,7 @@ class FeedPlayerHolder @Inject constructor(
         }
     }
 
-    private companion object {
+    internal companion object {
         const val TAG = "FeedPlayer"
         const val PROGRESS_INTERVAL_MS = 250L
     }
