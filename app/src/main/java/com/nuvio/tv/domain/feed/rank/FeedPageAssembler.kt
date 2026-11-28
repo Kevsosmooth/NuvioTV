@@ -7,9 +7,9 @@ import kotlin.math.floor
 data class FeedGenreBlock(val mainGenre: String, val slots: Int)
 
 /**
- * What assembly needs besides the ranked pool. [genreWeights] are the blended w[g] (explore and
- * probe eligibility); [previous] is the queue already shown or pinned before the slots being filled,
- * so run and share rules continue across page boundaries.
+ * What assembly needs besides the ranked pool. [genreWeights] are the blended w[g] (explore,
+ * probe and coverage eligibility); [previous] is the queue already played or pinned before the
+ * slots being filled, so no-repeat, run and share rules continue across page boundaries.
  */
 data class FeedAssemblyContext(
     val genreWeights: Map<String, Double>,
@@ -20,52 +20,41 @@ data class FeedAssemblyContext(
 )
 
 /**
- * Turns a ranked pool into a page, slot by slot, best score first under these rules (highest
- * priority first, each relaxed only when no remaining title satisfies it): genre block, no third
- * same main genre in a row, one main genre at most 40% of any 30 in a row, at most 2 in a row from
- * one seed. Explore slots (positions 4, 11, 18, 25) take the best title of a main genre with
- * |w| < 1 and w > -3; while the profile has fewer than 10 events, 8 probe slots instead cycle the
- * least-shown main genres (w > -3). An explore or probe slot with no eligible title is filled by rank.
+ * Turns a ranked pool into queue slots, best score first under these rules (highest priority
+ * first, each relaxed only when no remaining title satisfies it): no title from the last 60
+ * slots, genre block, no third same main genre in a row, one main genre at most 40% of any 30 in
+ * a row, at most 2 in a row from one seed, and in ranked slots a main genre with w <= 0 at most
+ * once in any 10 in a row. Slot kinds follow the absolute queue position (page of 30): explore slots (positions 4,
+ * 11, 18, 25) take the main genre with -3.5 < w < 1 shown least on the page (then nearest 0, then
+ * best score); while the profile has fewer than 10 events and no genre at w >= 1, 8 probe slots
+ * instead cycle the least-probed, then least-shown main genres (w > -3.5). Coverage never favours
+ * a genre at w <= -3.5. An explore or probe slot with no eligible title is filled by rank.
  */
 class FeedPageAssembler(feedWeights: FeedWeights = FeedWeights.DEFAULT) {
     private val weights = feedWeights.assembly
 
-    fun assemble(ranked: List<FeedScoredCandidate>, context: FeedAssemblyContext): List<FeedScoredCandidate> {
+    /**
+     * Fills [count] slots starting at 0-based queue position [startPosition]; [context] previous
+     * must hold the [startPosition] titles before them.
+     */
+    fun assemble(
+        ranked: List<FeedScoredCandidate>,
+        context: FeedAssemblyContext,
+        startPosition: Int = 0,
+        count: Int = weights.pageSize
+    ): List<FeedScoredCandidate> {
         val pool = ranked
             .filterNot { it.candidate.sharesAliasWith(context.hiddenIds) }
             .sortedByDescending { it.score }
-        return fill(pool, pageTemplate(context.eventCount), context)
+        val probing = context.eventCount < weights.probeUntilEvents &&
+            context.genreWeights.values.none { it >= weights.probeUntilGenreWeight }
+        val slots = (startPosition until startPosition + count).map { slotKind(it, probing) }
+        return fill(pool, slots, startPosition, context)
     }
 
-    /**
-     * Re-ranks the queue ahead after a "Not interested": the first [pinnedCount] items (current and
-     * buffered) stay exactly as they are; the rest are re-scored with [scoreOf], hidden titles drop
-     * out, and [blockedMainGenre] is kept out of the next 5 slots when alternatives exist. Each slot
-     * keeps its kind, so explore positions stay explore positions.
-     */
-    fun rerankAhead(
-        queue: List<FeedScoredCandidate>,
-        pinnedCount: Int,
-        blockedMainGenre: String?,
-        context: FeedAssemblyContext,
-        scoreOf: (FeedCandidate) -> Double
-    ): List<FeedScoredCandidate> {
-        val pinned = queue.take(pinnedCount.coerceIn(0, queue.size))
-        val ahead = queue.drop(pinned.size)
-        val pool = ahead
-            .filterNot { it.candidate.sharesAliasWith(context.hiddenIds) }
-            .map { it.copy(score = scoreOf(it.candidate)) }
-            .sortedByDescending { it.score }
-        val tailContext = context.copy(
-            previous = context.previous + pinned.map { it.candidate },
-            block = blockedMainGenre?.let { FeedGenreBlock(it, weights.notInterestedBlockSlots) } ?: context.block
-        )
-        return pinned + fill(pool, ahead.map { it.slot }.take(pool.size), tailContext)
-    }
-
-    private fun pageTemplate(eventCount: Int): List<FeedSlotKind> = (1..weights.pageSize).map { position ->
-        val probing = eventCount < weights.probeUntilEvents
-        when {
+    private fun slotKind(queueIndex: Int, probing: Boolean): FeedSlotKind {
+        val position = queueIndex % weights.pageSize + 1
+        return when {
             probing && position in weights.probeSlots -> FeedSlotKind.PROBE
             !probing && position in weights.exploreSlots -> FeedSlotKind.EXPLORE
             else -> FeedSlotKind.RANKED
@@ -75,6 +64,7 @@ class FeedPageAssembler(feedWeights: FeedWeights = FeedWeights.DEFAULT) {
     private fun fill(
         pool: List<FeedScoredCandidate>,
         slots: List<FeedSlotKind>,
+        startPosition: Int,
         context: FeedAssemblyContext
     ): List<FeedScoredCandidate> {
         val remaining = pool.toMutableList()
@@ -82,11 +72,14 @@ class FeedPageAssembler(feedWeights: FeedWeights = FeedWeights.DEFAULT) {
         val recent = context.previous.toMutableList()
         for ((index, kind) in slots.withIndex()) {
             if (remaining.isEmpty()) break
-            val rules = hardRules(index, recent, context.block)
-            val pick = (rules.size downTo 0).firstNotNullOf { keep ->
-                val allowed = remaining.filter { item -> rules.take(keep).all { rule -> rule(item.candidate) } }
-                allowed.takeIf { it.isNotEmpty() }?.let { pickForSlot(kind, it, placed, context) }
+            val rules = hardRules(index, kind, recent, context)
+            val pageSoFar = recent.takeLast((startPosition + index) % weights.pageSize)
+            val passed = remaining.map { item ->
+                rules.indexOfFirst { rule -> !rule(item.candidate) }.takeIf { it >= 0 } ?: rules.size
             }
+            val best = passed.max()
+            val allowed = remaining.filterIndexed { i, _ -> passed[i] == best }
+            val pick = pickForSlot(kind, allowed, pageSoFar, context)
             remaining.removeAll { it.candidate.sharesAliasWith(pick.candidate.ids) }
             placed += pick
             recent += pick.candidate
@@ -97,14 +90,25 @@ class FeedPageAssembler(feedWeights: FeedWeights = FeedWeights.DEFAULT) {
     private fun pickForSlot(
         kind: FeedSlotKind,
         allowed: List<FeedScoredCandidate>,
-        placed: List<FeedScoredCandidate>,
+        pageSoFar: List<FeedCandidate>,
         context: FeedAssemblyContext
     ): FeedScoredCandidate {
         val special = when (kind) {
-            FeedSlotKind.EXPLORE -> allowed.firstOrNull { isExploreGenre(it.candidate.mainGenre, context) }
-            FeedSlotKind.PROBE -> allowed
-                .filter { isProbeGenre(it.candidate.mainGenre, context) }
-                .minByOrNull { item -> placed.count { it.candidate.mainGenre == item.candidate.mainGenre } }
+            FeedSlotKind.EXPLORE -> allowed
+                .filter { isExploreGenre(it.candidate.mainGenre, context) }
+                .minWithOrNull(
+                    compareBy<FeedScoredCandidate> { item -> pageSoFar.count { it.mainGenre == item.candidate.mainGenre } }
+                        .thenBy { abs(context.genreWeights[it.candidate.mainGenre] ?: 0.0) }
+                )
+            FeedSlotKind.PROBE -> {
+                val probed = pageSoFar.filterIndexed { i, _ -> i + 1 in weights.probeSlots }
+                allowed
+                    .filter { isProbeGenre(it.candidate.mainGenre, context) }
+                    .minWithOrNull(
+                        compareBy<FeedScoredCandidate> { item -> probed.count { it.mainGenre == item.candidate.mainGenre } }
+                            .thenBy { item -> pageSoFar.count { it.mainGenre == item.candidate.mainGenre } }
+                    )
+            }
             FeedSlotKind.RANKED -> null
         }
         return special?.copy(slot = kind) ?: allowed.first().copy(slot = FeedSlotKind.RANKED)
@@ -113,7 +117,7 @@ class FeedPageAssembler(feedWeights: FeedWeights = FeedWeights.DEFAULT) {
     private fun isExploreGenre(genre: String?, context: FeedAssemblyContext): Boolean {
         if (genre == null) return false
         val weight = context.genreWeights[genre] ?: 0.0
-        return abs(weight) < weights.exploreMaxAbsWeight && weight > weights.neverExploreAtOrBelow
+        return weight < weights.exploreMaxWeight && weight > weights.neverExploreAtOrBelow
     }
 
     private fun isProbeGenre(genre: String?, context: FeedAssemblyContext): Boolean {
@@ -121,31 +125,46 @@ class FeedPageAssembler(feedWeights: FeedWeights = FeedWeights.DEFAULT) {
         return (context.genreWeights[genre] ?: 0.0) > weights.neverExploreAtOrBelow
     }
 
-    /** Placement rules for the slot at [index], highest priority first. */
+    /**
+     * Placement rules for the slot at [index], highest priority first. A slot takes from the titles
+     * that pass the longest run of leading rules, which equals relaxing rules from the last one.
+     */
     private fun hardRules(
         index: Int,
+        kind: FeedSlotKind,
         recent: List<FeedCandidate>,
-        block: FeedGenreBlock?
+        context: FeedAssemblyContext
     ): List<(FeedCandidate) -> Boolean> {
+        val block = context.block
+        val recentIds = recent.takeLast(weights.noRepeatSlots).flatMapTo(HashSet()) { it.ids }
         val genreRun = recent.takeLast(weights.maxSameGenreRun)
-        val seedRun = recent.takeLast(weights.maxSameSeedRun)
-        val shareWindow = recent.takeLast(weights.pageSize - 1)
+        val runGenre = genreRun.map { it.mainGenre }.distinct().singleOrNull()
+            ?.takeIf { genreRun.size == weights.maxSameGenreRun }
+        val shareCounts = recent.takeLast(weights.pageSize - 1).groupingBy { it.mainGenre }.eachCount()
         val shareCap = floor(weights.maxGenreShare * weights.pageSize).toInt()
+        val coverageGenres = recent.takeLast(weights.coverageWindow - 1).mapTo(HashSet()) { it.mainGenre }
+        val seedRun = recent.takeLast(weights.maxSameSeedRun)
+        val runSeed = seedRun.map { it.seedName }.distinct().singleOrNull()
+            ?.takeIf { seedRun.size == weights.maxSameSeedRun }
+        val noRepeatRule: (FeedCandidate) -> Boolean = { candidate -> !candidate.sharesAliasWith(recentIds) }
         val blockRule: (FeedCandidate) -> Boolean = { candidate ->
             block == null || index >= block.slots || candidate.mainGenre != block.mainGenre
         }
         val genreRunRule: (FeedCandidate) -> Boolean = { candidate ->
-            val genre = candidate.mainGenre
-            genre == null || genreRun.size < weights.maxSameGenreRun || genreRun.any { it.mainGenre != genre }
+            candidate.mainGenre == null || candidate.mainGenre != runGenre
         }
         val shareRule: (FeedCandidate) -> Boolean = { candidate ->
+            candidate.mainGenre == null || (shareCounts[candidate.mainGenre] ?: 0) + 1 <= shareCap
+        }
+        val coverageRule: (FeedCandidate) -> Boolean = { candidate ->
             val genre = candidate.mainGenre
-            genre == null || shareWindow.count { it.mainGenre == genre } + 1 <= shareCap
+            val weight = context.genreWeights[genre] ?: 0.0
+            kind != FeedSlotKind.RANKED || genre == null || weight > weights.coverageMaxWeight ||
+                (weight > weights.neverExploreAtOrBelow && genre !in coverageGenres)
         }
         val seedRunRule: (FeedCandidate) -> Boolean = { candidate ->
-            val seed = candidate.seedName
-            seed == null || seedRun.size < weights.maxSameSeedRun || seedRun.any { it.seedName != seed }
+            candidate.seedName == null || candidate.seedName != runSeed
         }
-        return listOf(blockRule, genreRunRule, shareRule, seedRunRule)
+        return listOf(noRepeatRule, blockRule, genreRunRule, shareRule, seedRunRule, coverageRule)
     }
 }

@@ -8,22 +8,22 @@ import com.nuvio.tv.domain.feed.rank.FeedGenreBlock
 import com.nuvio.tv.domain.feed.rank.FeedLearner
 import com.nuvio.tv.domain.feed.rank.FeedPageAssembler
 import com.nuvio.tv.domain.feed.rank.FeedProfile
+import com.nuvio.tv.domain.feed.rank.FeedQueuePlanner
 import com.nuvio.tv.domain.feed.rank.FeedRankContext
 import com.nuvio.tv.domain.feed.rank.FeedScoredCandidate
 import com.nuvio.tv.domain.feed.rank.FeedScorer
 import com.nuvio.tv.domain.feed.rank.FeedTastePrior
 import com.nuvio.tv.domain.feed.rank.FeedWeights
-import com.nuvio.tv.domain.feed.rank.sharesAliasWith
 import kotlin.random.Random
 
 /**
  * One persona's feed session over the fixture catalog, with an injected clock and seeded Randoms.
  *
- * The loop the feed screen is expected to run: open a page of 30 (rank -> assemble); play the queue
- * head; feed the viewer's events to the learner; re-rank the queue ahead with the head pinned (the
- * buffered next trailer), blocking a "Not interested" main genre for the next 5 slots; append a
- * freshly assembled page when 10 or fewer remain. [openPage] shows what a fresh feed open would
- * look like right now without touching the session.
+ * The loop the feed screen is expected to run: open a queue (rank -> assemble); play the queue
+ * head; feed the viewer's events to the learner; then rebuild the queue ahead from the whole
+ * re-ranked pool with the head pinned (the buffered next trailer), blocking a "Not interested" main
+ * genre for the next 5 slots. [openPage] shows what a fresh feed open would look like right now
+ * without touching the session.
  */
 class FeedSimulator(
     private val persona: FeedPersona,
@@ -41,6 +41,7 @@ class FeedSimulator(
     private val learner = FeedLearner(weights, clock)
     private val tastePrior = FeedTastePrior(weights, clock)
     private val assembler = FeedPageAssembler(weights)
+    private val planner = FeedQueuePlanner(weights, assembler)
     private val viewer = FeedViewer(persona, Random(seed * VIEWER_SEED_SALT + 1))
     private val prior: Map<String, Double> =
         if (withHistory) tastePrior.build(persona.historySeeds(startMs)) else emptyMap()
@@ -52,6 +53,10 @@ class FeedSimulator(
 
     var profile: FeedProfile = learner.decay(FeedProfile())
         private set
+
+    /** The blended w[g] (prior + learned) the assembler sees right now. */
+    val genreWeights: Map<String, Double>
+        get() = tastePrior.effectiveWeights(prior, profile)
 
     /** Every trailer played so far, in order. */
     val played: List<FeedCandidate>
@@ -80,7 +85,7 @@ class FeedSimulator(
     }
 
     fun step(): FeedCandidate {
-        if (queue.size <= REFILL_AT_OR_BELOW) refill()
+        if (queue.isEmpty()) rebuild()
         val current = queue.removeAt(0).candidate
         playedTitles += current
         val reaction = viewer.react(current, rejected)
@@ -88,7 +93,11 @@ class FeedSimulator(
         reaction.events.forEach { profile = learner.apply(profile, it) }
         nowMs += BETWEEN_TRAILERS_MS
         if (reaction.notInterested) presses += playedTitles.lastIndex
-        rerank(if (reaction.notInterested) current.mainGenre else null)
+        block = planner.nextBlock(block, current.mainGenre.takeIf { reaction.notInterested })
+        val pinnedBefore = queue.take(PINNED)
+        rebuild()
+        reranks++
+        if (queue.take(PINNED) != pinnedBefore) pinnedHeadChanges++
         return current
     }
 
@@ -100,25 +109,15 @@ class FeedSimulator(
     fun seenPenaltyAfter(candidate: FeedCandidate, days: Int): Double =
         scorer.breakdown(candidate, rankContext(), nowMs + days * FEED_TEST_DAY_MS).seen
 
-    private fun refill() {
-        val pool = catalog.titles.filterNot { title -> queue.any { title.sharesAliasWith(it.candidate.ids) } }
-        val previous = playedTitles + queue.map { it.candidate }
-        queue += assembler.assemble(scorer.rank(pool, rankContext()), assemblyContext(previous))
-    }
-
-    private fun rerank(blockedGenre: String?) {
-        val pinnedBefore = queue.take(PINNED)
-        val carriedBlock = if (blockedGenre == null) block?.let { it.copy(slots = it.slots - 1) } else null
-        val context = assemblyContext(playedTitles).copy(block = carriedBlock?.takeIf { it.slots > 0 })
-        val scoreContext = rankContext()
-        val reranked = assembler.rerankAhead(queue.toList(), PINNED, blockedGenre, context) {
-            scorer.score(it, scoreContext)
-        }
-        block = blockedGenre?.let { FeedGenreBlock(it, weights.assembly.notInterestedBlockSlots) } ?: context.block
-        reranks++
-        if (reranked.take(PINNED) != pinnedBefore) pinnedHeadChanges++
+    private fun rebuild() {
+        val rebuilt = planner.rebuild(
+            scorer.rank(catalog.titles, rankContext()),
+            playedTitles,
+            queue.take(PINNED),
+            assemblyContext(emptyList()).copy(block = block)
+        )
         queue.clear()
-        queue += reranked
+        queue += rebuilt
     }
 
     private fun rankContext(): FeedRankContext =
@@ -134,7 +133,6 @@ class FeedSimulator(
     companion object {
         /** Trailers already buffered when the queue ahead is re-ranked. */
         const val PINNED = 1
-        private const val REFILL_AT_OR_BELOW = 10
         private const val BETWEEN_TRAILERS_MS = 1_000L
         private const val VIEWER_SEED_SALT = 7_919
     }

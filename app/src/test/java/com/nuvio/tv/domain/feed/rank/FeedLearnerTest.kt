@@ -22,20 +22,20 @@ class FeedLearnerTest {
     private fun FeedProfile.weight(genre: String) = learnedGenreWeights[genre] ?: 0.0
 
     @Test
-    fun `trailer watch signals nudge main genre x1_5 and side genres x1`() {
+    fun `trailer watch signals nudge main genre x1_5 and side genres x0_3`() {
         val loved = leave(warm, 0.95, 60_000)
         val liked = leave(warm, 0.6, 40_000)
         val skipped = leave(warm, 0.05, 2_000)
         val neutral = leave(warm, 0.3, 10_000)
 
         assertEquals(3.75, loved.weight("crime"), 1e-9)
-        assertEquals(2.5, loved.weight("thriller"), 1e-9)
+        assertEquals(0.75, loved.weight("thriller"), 1e-9)
         assertEquals(3.0, liked.weight("crime"), 1e-9)
-        assertEquals(2.0, liked.weight("thriller"), 1e-9)
+        assertEquals(0.6, liked.weight("thriller"), 1e-9)
         assertEquals(-1.5, skipped.weight("crime"), 1e-9)
-        assertEquals(-1.0, skipped.weight("thriller"), 1e-9)
+        assertEquals(-0.3, skipped.weight("thriller"), 1e-9)
         assertEquals(0.75, neutral.weight("crime"), 1e-9)
-        assertEquals(0.5, neutral.weight("thriller"), 1e-9)
+        assertEquals(0.15, neutral.weight("thriller"), 1e-9)
     }
 
     @Test
@@ -57,11 +57,11 @@ class FeedLearnerTest {
     }
 
     @Test
-    fun `watch now, my list and details add 3 to the genres`() {
+    fun `watch now, my list and details add 3 x1_5 to the main genre and x0_3 to side genres`() {
         listOf(FeedActionKind.WATCH_NOW, FeedActionKind.MY_LIST, FeedActionKind.DETAILS).forEach { kind ->
             val after = learner.apply(warm, FeedEvent.Action(crimeThriller, kind))
             assertEquals(4.5, after.weight("crime"), 1e-9)
-            assertEquals(3.0, after.weight("thriller"), 1e-9)
+            assertEquals(0.9, after.weight("thriller"), 1e-9)
             assertTrue(after.typeAffinity.getValue("movie") > 0.0)
             assertEquals(31, after.eventCount)
         }
@@ -84,7 +84,7 @@ class FeedLearnerTest {
         val after = learner.apply(warm, FeedEvent.Action(inherited, FeedActionKind.DETAILS))
 
         assertEquals(2.25, after.weight("crime"), 1e-9)
-        assertEquals(1.5, after.weight("thriller"), 1e-9)
+        assertEquals(0.45, after.weight("thriller"), 1e-9)
     }
 
     @Test

@@ -50,6 +50,8 @@ data class FeedScoringWeights(
 
 data class FeedLearningWeights(
     val mainGenreMultiplier: Double = 1.5,
+    /** Share of a watch or action delta that side genres get (Not interested has its own side delta). */
+    val sideGenreMultiplier: Double = 0.3,
     val learnedClamp: Double = 10.0,
     val likeFraction: Double = 0.5,
     val likeDelta: Double = 2.0,
@@ -58,6 +60,8 @@ data class FeedLearningWeights(
     val skipMs: Long = 4_000L,
     val skipFraction: Double = 0.15,
     val skipDelta: Double = -1.0,
+    /** Whether the cold-start rate also speeds up skips (false: one early skip can't bury a genre). */
+    val speedUpSkips: Boolean = true,
     val neutralDelta: Double = 0.5,
     val actionDelta: Double = 3.0,
     val notInterestedMainDelta: Double = -5.0,
@@ -79,10 +83,14 @@ data class FeedAssemblyWeights(
     val exploreSlots: List<Int> = listOf(4, 11, 18, 25),
     val probeSlots: List<Int> = listOf(4, 7, 11, 14, 18, 21, 25, 28),
     val probeUntilEvents: Int = 10,
-    val exploreMaxAbsWeight: Double = 1.0,
-    val neverExploreAtOrBelow: Double = -3.0,
+    val probeUntilGenreWeight: Double = 1.0,
+    val exploreMaxWeight: Double = 1.0,
+    val neverExploreAtOrBelow: Double = -3.5,
     val maxSameGenreRun: Int = 2,
     val maxGenreShare: Double = 0.4,
     val maxSameSeedRun: Int = 2,
+    val noRepeatSlots: Int = 60,
+    val coverageWindow: Int = 10,
+    val coverageMaxWeight: Double = 0.0,
     val notInterestedBlockSlots: Int = 5
 )

@@ -50,7 +50,7 @@ class FeedPageAssemblerTest {
         val ranked = pool("crime", 20, 100.0) + pool("drama", 20, 99.5) + pool("comedy", 20, 99.0)
         val page = assembler.assemble(
             ranked,
-            context(genreWeights = mapOf("crime" to 5.0, "drama" to 4.0, "comedy" to -3.0))
+            context(genreWeights = mapOf("crime" to 5.0, "drama" to 4.0, "comedy" to -3.5))
         )
 
         assertEquals(30, page.size)
@@ -58,7 +58,7 @@ class FeedPageAssemblerTest {
     }
 
     @Test
-    fun `new profiles get 8 round-robin genre probes and never probe a genre at or below -3`() {
+    fun `new profiles get 8 round-robin genre probes and never probe a genre at or below the explore floor`() {
         val genres = listOf("g0", "g1", "g2", "g3", "g4", "g5", "g6", "g7", "g8", "horror")
         val ranked = genres.flatMapIndexed { index, genre -> pool(genre, 5, 100.0 - index * 10) }
         val page = assembler.assemble(ranked, context(eventCount = 0, genreWeights = mapOf("horror" to -5.0)))
