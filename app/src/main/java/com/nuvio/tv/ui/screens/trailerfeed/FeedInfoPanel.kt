@@ -33,6 +33,7 @@ import coil3.compose.AsyncImage
 import com.nuvio.tv.R
 import com.nuvio.tv.domain.feed.session.FeedItem
 import com.nuvio.tv.ui.components.ImdbRatingSourceLabel
+import com.nuvio.tv.ui.theme.NuvioPrimitives
 import com.nuvio.tv.ui.theme.NuvioTheme
 import com.nuvio.tv.ui.util.localizedGenreLabel
 
@@ -43,8 +44,13 @@ private val ImdbLogoWidth = 24.dp
 private val ImdbLogoHeight = 12.dp
 private val DotSize = 4.dp
 private const val DESCRIPTION_LINES = 3
+private const val CARD_ALPHA = 0.55f
+private val CardShape = RoundedCornerShape(12.dp)
 
-/** Bottom-left title block: logo or title, facts row, genres, description, reason, and the buttons row. */
+/**
+ * Bottom-left title block on a filled dark card (readable over any scene): logo or title, facts
+ * row, genres, description, reason, and the buttons row.
+ */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun FeedInfoPanel(
@@ -56,7 +62,11 @@ fun FeedInfoPanel(
 ) {
     val meta = item.meta
     val shadow = feedTextShadow()
-    Column(modifier = modifier) {
+    Column(
+        modifier = modifier
+            .background(NuvioPrimitives.black.copy(alpha = CARD_ALPHA), CardShape)
+            .padding(NuvioTheme.spacing.lg)
+    ) {
         FeedTitle(name = meta.name, logo = meta.logo, shadow = shadow)
         FeedFactsRow(item = item, shadow = shadow, modifier = Modifier.padding(top = NuvioTheme.spacing.md))
         FeedGenresLine(genres = meta.genres, shadow = shadow)
