@@ -83,7 +83,8 @@ class TrailerService(
         year: String? = null,
         tmdbId: String? = null,
         type: String? = null,
-        ignoreUseTrailersGate: Boolean = false
+        ignoreUseTrailersGate: Boolean = false,
+        maxHeightOverride: Int? = null
     ): TrailerPlaybackSource? = withContext(Dispatchers.IO) {
         // Read the TMDB settings once and reuse for both the "Disable Trailers"
         // gate and the trailer language lookup below. The gate respects the
@@ -100,7 +101,7 @@ class TrailerService(
         }
         val tmdbLanguage = normalizeTmdbTrailerLanguage(tmdbSettings?.language)
 
-        val cacheKey = "$title|$year|$tmdbId|$type|${maxTrailerVideoHeight()}"
+        val cacheKey = "$title|$year|$tmdbId|$type|${maxHeightOverride ?: maxTrailerVideoHeight()}"
 
         cache[cacheKey]?.let { cached ->
             val hit = cached !== NEGATIVE_CACHE
@@ -118,7 +119,8 @@ class TrailerService(
                 type = type,
                 title = title,
                 year = year,
-                languageOverride = tmdbLanguage
+                languageOverride = tmdbLanguage,
+                maxHeightOverride = maxHeightOverride
             )
             if (tmdbSource != null) {
                 cache[cacheKey] = tmdbSource
@@ -198,7 +200,8 @@ class TrailerService(
         type: String?,
         title: String? = null,
         year: String? = null,
-        languageOverride: String? = null
+        languageOverride: String? = null,
+        maxHeightOverride: Int? = null
     ): TrailerPlaybackSource? = withContext(Dispatchers.IO) {
         val numericTmdbId = tmdbId?.toIntOrNull() ?: return@withContext null
         val mediaType = normalizeTmdbMediaType(type)
@@ -236,7 +239,8 @@ class TrailerService(
             val source = getTrailerPlaybackSourceFromYouTubeUrl(
                 youtubeUrl = youtubeUrl,
                 title = title,
-                year = year
+                year = year,
+                maxHeightOverride = maxHeightOverride
             )
             if (source != null) {
                 return@withContext source
@@ -257,10 +261,11 @@ class TrailerService(
     suspend fun getTrailerPlaybackSourceFromYouTubeUrl(
         youtubeUrl: String,
         title: String? = null,
-        year: String? = null
+        year: String? = null,
+        maxHeightOverride: Int? = null
     ): TrailerPlaybackSource? = withContext(Dispatchers.IO) {
         try {
-            val maxHeight = maxTrailerVideoHeight()
+            val maxHeight = maxHeightOverride ?: maxTrailerVideoHeight()
             val youtubeKey = extractYouTubeVideoId(youtubeUrl)
             // Same video, different source per height cap, so the cap is part of the cache key.
             val sourceCacheKey = youtubeKey?.takeIf { it.isNotBlank() }?.let { "$it|$maxHeight" }
