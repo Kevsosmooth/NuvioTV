@@ -102,6 +102,14 @@ class FakeFeedPlayback : FeedPlayback {
         calls += "activate"
     }
 
+    override fun warm(window: FeedPlaybackWindow, captionsOn: Boolean) {
+        calls += "warm:${window.current.key}"
+    }
+
+    override fun discardWarm() {
+        calls += "discardWarm"
+    }
+
     override fun show(window: FeedPlaybackWindow, startPositionMs: Long) {
         shows += window to startPositionMs
         calls += "show:${window.current.key}"

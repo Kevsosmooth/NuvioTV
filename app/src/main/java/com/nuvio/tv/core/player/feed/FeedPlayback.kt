@@ -29,6 +29,12 @@ interface FeedPlayback {
 
     fun activate(soundOn: Boolean, captionsOn: Boolean)
 
+    /** Preloads [window] in the background before the feed screen opens; ignored once it has. */
+    fun warm(window: FeedPlaybackWindow, captionsOn: Boolean)
+
+    /** Frees a warmed player whose preloads belong to a queue the feed screen did not adopt. */
+    fun discardWarm()
+
     fun show(window: FeedPlaybackWindow, startPositionMs: Long = 0L)
 
     fun setPlaying(playing: Boolean)

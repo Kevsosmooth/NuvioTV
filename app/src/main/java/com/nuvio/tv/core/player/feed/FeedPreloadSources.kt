@@ -47,6 +47,7 @@ class FeedPreloadSources(private val parts: FeedPlayerParts) {
         parts.manager.addListener(object : PreloadManagerListener {
             override fun onCompleted(mediaItem: MediaItem) {
                 completed += mediaItem.mediaId
+                Log.d(TAG, "preloaded ${mediaItem.mediaId}")
             }
 
             override fun onError(exception: PreloadException) {

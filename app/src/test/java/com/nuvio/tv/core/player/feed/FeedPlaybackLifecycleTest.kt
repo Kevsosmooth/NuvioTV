@@ -107,4 +107,48 @@ class FeedPlaybackLifecycleTest {
         assertEquals(FeedActivation.BUILD, lifecycle.activate())
         assertEquals(listOf("yield", "reclaim", "yield"), gate.calls)
     }
+
+    @Test
+    fun `warming builds once and never touches the pool`() {
+        assertTrue(lifecycle.warm { gate.calls += "build" })
+        assertTrue(lifecycle.warm { gate.calls += "build" })
+        assertEquals(FeedLifecyclePhase.WARM, lifecycle.phase)
+        assertEquals(listOf("build"), gate.calls)
+    }
+
+    @Test
+    fun `activating a warm player yields the pool and resumes without a rebuild`() {
+        lifecycle.warm {}
+
+        assertEquals(FeedActivation.RESUME, lifecycle.activate())
+        assertEquals(listOf("yield"), gate.calls)
+    }
+
+    @Test
+    fun `warming is refused while the screen owns the player`() {
+        lifecycle.activate()
+        assertFalse(lifecycle.warm { gate.calls += "build" })
+        lifecycle.park {}
+        assertFalse(lifecycle.warm { gate.calls += "build" })
+        assertEquals(FeedLifecyclePhase.PARKED, lifecycle.phase)
+        assertEquals(listOf("yield", "reclaim"), gate.calls)
+    }
+
+    @Test
+    fun `releasing a warm player frees it without reclaiming and park is a no-op`() {
+        lifecycle.warm {}
+
+        assertFalse(lifecycle.park { gate.calls += "stop" })
+        assertTrue(lifecycle.release { gate.calls += "free" })
+        assertEquals(listOf("free"), gate.calls)
+    }
+
+    @Test
+    fun `warming after release builds again`() {
+        lifecycle.activate()
+        lifecycle.release {}
+
+        assertTrue(lifecycle.warm { gate.calls += "build" })
+        assertEquals(listOf("yield", "reclaim", "build"), gate.calls)
+    }
 }

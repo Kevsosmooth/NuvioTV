@@ -8,6 +8,8 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.text.CueGroup
 import com.nuvio.tv.domain.feed.session.FeedDeviceLimits
+import com.nuvio.tv.domain.feed.session.FeedItem
+import com.nuvio.tv.ui.screens.settings.MemoryBudget
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -56,7 +58,9 @@ class FeedPlayerHolder @Inject constructor(
     override fun activate(soundOn: Boolean, captionsOn: Boolean) {
         this.soundOn = soundOn
         this.captionsOn = captionsOn
-        when (lifecycle.activate()) {
+        val activation = lifecycle.activate()
+        Log.d(TAG, "activate $activation")
+        when (activation) {
             FeedActivation.BUILD -> {
                 build()
                 applySettings()
@@ -68,6 +72,33 @@ class FeedPlayerHolder @Inject constructor(
             }
             FeedActivation.REFRESH -> applySettings()
         }
+    }
+
+    /**
+     * Builds the player and preloads [window] (current title plus [WARM_AHEAD] next) without a decoder
+     * or the pool, so the feed screen opens on a loaded trailer. Ignored while the screen owns the
+     * player, and on the low-RAM tier, where the extra buffers are not worth it.
+     */
+    override fun warm(window: FeedPlaybackWindow, captionsOn: Boolean) {
+        if (MemoryBudget.isLowRamTier) return
+        val warmed = lifecycle.warm {
+            this.captionsOn = captionsOn
+            build()
+        }
+        if (!warmed) return
+        val preloads = sources ?: return
+        val show = preloads.prepare(
+            window = window,
+            startPositionMs = 0L,
+            preloadAhead = WARM_AHEAD,
+            preloadBehind = 0,
+            mediaItemFor = ::mediaItemFor
+        )
+        preloads.drop(show.staleKeys)
+    }
+
+    override fun discardWarm() {
+        if (lifecycle.phase == FeedLifecyclePhase.WARM) release()
     }
 
     /** While not active the window is kept for [activate]; a re-show of the parked title keeps its saved position. */
@@ -157,7 +188,7 @@ class FeedPlayerHolder @Inject constructor(
             startPositionMs = startPositionMs,
             preloadAhead = deviceLimits.preloadAhead,
             preloadBehind = deviceLimits.preloadBehind,
-            mediaItemFor = { feedMediaItem(it, captionLoader.subtitleFor(it.trailer.videoUrl)) }
+            mediaItemFor = ::mediaItemFor
         )
         if (switching) {
             shownKey = key
@@ -170,6 +201,8 @@ class FeedPlayerHolder @Inject constructor(
         }
         preloads.drop(show.staleKeys)
     }
+
+    private fun mediaItemFor(item: FeedItem) = feedMediaItem(item, captionLoader.subtitleFor(item.trailer.videoUrl))
 
     private fun publishProgress() {
         val player = parts?.player ?: return
@@ -237,5 +270,6 @@ class FeedPlayerHolder @Inject constructor(
     internal companion object {
         const val TAG = "FeedPlayer"
         const val PROGRESS_INTERVAL_MS = 250L
+        const val WARM_AHEAD = 1
     }
 }

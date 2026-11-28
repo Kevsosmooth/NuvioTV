@@ -86,6 +86,8 @@ class TrailerFeedViewModel @Inject constructor(
                 phase = FeedScreenPhase.ACTIVE
                 timers.reset()
                 session.open(viewModelScope)
+                // A fresh queue (warm one too old or missing) must not play preloads warmed for another.
+                if (session.state.value.items.isEmpty()) playback.discardWarm()
                 activatePlayback()
                 showWindowIfNew()
             }
@@ -314,14 +316,6 @@ class TrailerFeedViewModel @Inject constructor(
     private fun upNextFor(queue: FeedQueueState): String? =
         if (settings?.upNextChip == true) queue.items.getOrNull(queue.index + 1)?.meta?.name else null
 
-    private fun feedWindowFor(queue: FeedQueueState): FeedPlaybackWindow? {
-        val current = queue.items.getOrNull(queue.index) ?: return null
-        val behindStart = (queue.index - limits.preloadBehind).coerceAtLeast(0)
-        val aheadEnd = (queue.index + 1 + limits.preloadAhead).coerceAtMost(queue.items.size)
-        return FeedPlaybackWindow(
-            current = current,
-            previous = queue.items.subList(behindStart, queue.index),
-            next = queue.items.subList(queue.index + 1, aheadEnd)
-        )
-    }
+    private fun feedWindowFor(queue: FeedQueueState): FeedPlaybackWindow? =
+        feedWindowOf(queue, behind = limits.preloadBehind, ahead = limits.preloadAhead)
 }

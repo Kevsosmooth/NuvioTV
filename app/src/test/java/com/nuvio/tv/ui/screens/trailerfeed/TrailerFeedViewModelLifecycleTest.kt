@@ -210,4 +210,26 @@ class TrailerFeedViewModelLifecycleTest {
         assertEquals(FeedMode.WATCH, viewModel.uiState.value.mode)
         assertEquals(FeedToast.NOT_INTERESTED, viewModel.uiState.value.toast)
     }
+
+    @Test
+    fun enteringOnAFreshQueueDiscardsWarmPreloadsFirst() = runTest {
+        val viewModel = harness.create()
+        runCurrent()
+
+        viewModel.enter()
+
+        assertEquals(listOf("discardWarm", "activate"), playback.calls.take(2))
+    }
+
+    @Test
+    fun enteringOnAnAdoptedWarmQueueKeepsItsPreloads() = runTest {
+        val viewModel = harness.create()
+        session.load(feedItems(3))
+        runCurrent()
+
+        viewModel.enter()
+
+        assertFalse("discardWarm" in playback.calls)
+        assertEquals(listOf("activate", "show:tt0"), playback.calls.take(2))
+    }
 }
