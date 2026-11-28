@@ -51,6 +51,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -140,6 +141,7 @@ import androidx.tv.material3.contentColorFor
 import androidx.tv.material3.rememberDrawerState
 import com.nuvio.tv.R
 import com.nuvio.tv.core.auth.AuthManager
+import com.nuvio.tv.core.build.AppFeaturePolicy
 import com.nuvio.tv.core.auth.DeviceSessionRegistration
 import com.nuvio.tv.core.deeplink.DeepLinkHandler
 import com.nuvio.tv.core.deeplink.DeepLinkInstallResult
@@ -1113,6 +1115,7 @@ open class MainActivity : ComponentActivity() {
                     val rootRoutes = remember(discoverLocation) {
                         buildSet {
                             add(Screen.Home.route)
+                            if (AppFeaturePolicy.inAppTrailerPlaybackEnabled) add(Screen.TrailerFeed.route)
                             add(Screen.Search.route)
                             add(Screen.Library.route)
                             add(Screen.Settings.route)
@@ -1127,8 +1130,10 @@ open class MainActivity : ComponentActivity() {
                     val strNavSearch = stringResource(R.string.nav_search)
                     val strNavLibrary = stringResource(R.string.nav_library)
                     val strNavSettings = stringResource(R.string.nav_settings)
+                    val strNavTrailers = stringResource(R.string.nav_trailers)
                     val drawerItems = remember(
                         strNavHome,
+                        strNavTrailers,
                         strNavDiscover,
                         strNavSearch,
                         strNavLibrary,
@@ -1151,6 +1156,9 @@ open class MainActivity : ComponentActivity() {
                                         icon = Icons.Default.Explore
                                     )
                                 )
+                            }
+                            if (AppFeaturePolicy.inAppTrailerPlaybackEnabled) {
+                                add(DrawerItem(route = Screen.TrailerFeed.route, label = strNavTrailers, icon = Icons.Default.Movie))
                             }
                             add(
                                 DrawerItem(
