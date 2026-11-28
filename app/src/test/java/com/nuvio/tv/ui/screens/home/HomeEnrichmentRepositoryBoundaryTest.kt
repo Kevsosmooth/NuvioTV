@@ -205,7 +205,8 @@ class HomeEnrichmentRepositoryBoundaryTest {
             simklRewatchWriter = mockk(relaxed = true),
             serverCatalog = mockk(relaxed = true),
             trailerPlayerPool = mockk(relaxed = true),
-            backgroundTrailerController = mockk(relaxed = true)
+            backgroundTrailerController = mockk(relaxed = true),
+            homeFocusFeedTracker = mockk(relaxed = true)
         )
         viewModel.startupGracePeriodActive = false
         viewModel.externalMetaPrefetchEnabled = true
