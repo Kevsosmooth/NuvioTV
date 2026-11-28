@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -57,7 +58,8 @@ fun FeedActionRow(
     modifier: Modifier = Modifier
 ) {
     val firstFocus = remember { FocusRequester() }
-    var focusedLabel by remember { mutableStateOf<String?>(null) }
+    // Remember which action has focus, not its text, so the hint follows a My List toggle.
+    var focusedAction by remember { mutableStateOf<FocusedAction?>(null) }
     LaunchedEffect(Unit) { firstFocus.requestFocusAfterFrames() }
 
     val detailsLabel = stringResource(R.string.trailer_feed_action_details)
@@ -73,21 +75,29 @@ fun FeedActionRow(
     ) {
         WatchNowButton(
             focusRequester = firstFocus,
-            onFocused = { focusedLabel = null },
+            onFocused = { focusedAction = null },
             onClick = { onIntent(TrailerFeedIntent.WatchNow) }
         )
-        FeedIconAction(Icons.Outlined.Info, detailsLabel, { focusedLabel = detailsLabel }) {
+        FeedIconAction(Icons.Outlined.Info, detailsLabel, { focusedAction = FocusedAction.DETAILS }) {
             onIntent(TrailerFeedIntent.Details)
         }
-        FeedIconAction(if (inMyList) Icons.Default.Check else Icons.Default.Add, myListLabel, { focusedLabel = myListLabel }) {
+        FeedIconAction(if (inMyList) Icons.Default.Check else Icons.Default.Add, myListLabel, { focusedAction = FocusedAction.MY_LIST }) {
             onIntent(TrailerFeedIntent.ToggleMyList)
         }
-        FeedIconAction(Icons.Outlined.ThumbDown, notInterestedLabel, { focusedLabel = notInterestedLabel }) {
+        FeedIconAction(Icons.Outlined.ThumbDown, notInterestedLabel, { focusedAction = FocusedAction.NOT_INTERESTED }) {
             onIntent(TrailerFeedIntent.NotInterested)
+        }
+        val focusedLabel = when (focusedAction) {
+            FocusedAction.DETAILS -> detailsLabel
+            FocusedAction.MY_LIST -> myListLabel
+            FocusedAction.NOT_INTERESTED -> notInterestedLabel
+            null -> null
         }
         focusedLabel?.let { label ->
             Text(
                 text = label,
+                // The panel is narrower than the row plus a long hint; let the hint run past it, never cut it.
+                modifier = Modifier.wrapContentWidth(align = Alignment.Start, unbounded = true),
                 style = MaterialTheme.typography.labelMedium,
                 color = NuvioTheme.colors.TextPrimary,
                 maxLines = 1
@@ -95,6 +105,8 @@ fun FeedActionRow(
         }
     }
 }
+
+private enum class FocusedAction { DETAILS, MY_LIST, NOT_INTERESTED }
 
 private fun Modifier.feedActionFocus(onFocused: () -> Unit): Modifier = this
     .onFocusChanged { if (it.isFocused) onFocused() }

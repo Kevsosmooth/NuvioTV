@@ -31,6 +31,7 @@ import androidx.tv.material3.ExperimentalTvMaterial3Api
 import androidx.tv.material3.Icon
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
+import com.nuvio.tv.LocalRootContentInset
 import com.nuvio.tv.R
 import com.nuvio.tv.domain.feed.session.FeedPhase
 import com.nuvio.tv.ui.components.LoadingIndicator
@@ -64,18 +65,21 @@ fun TrailerFeedContent(
             backdropUrl = state.item?.meta?.backdropUrl,
             firstFrameShown = state.firstFrameShown
         )
-        when {
-            state.item != null -> FeedChrome(state = state, onIntent = onIntent)
-            state.phase == FeedPhase.EMPTY -> FeedMessage(text = stringResource(R.string.trailer_feed_empty), loading = false)
-            else -> FeedMessage(text = stringResource(R.string.trailer_feed_loading), loading = true)
+        // Video stays full-bleed; the chrome starts after the collapsed side rail so it is never hidden under it.
+        Box(modifier = Modifier.fillMaxSize().padding(start = LocalRootContentInset.current)) {
+            when {
+                state.item != null -> FeedChrome(state = state, onIntent = onIntent)
+                state.phase == FeedPhase.EMPTY -> FeedMessage(text = stringResource(R.string.trailer_feed_empty), loading = false)
+                else -> FeedMessage(text = stringResource(R.string.trailer_feed_loading), loading = true)
+            }
+            FeedToastHost(
+                toast = state.toast,
+                onShown = { onIntent(TrailerFeedIntent.ToastShown) },
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = NuvioTheme.spacing.xl)
+            )
         }
-        FeedToastHost(
-            toast = state.toast,
-            onShown = { onIntent(TrailerFeedIntent.ToastShown) },
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .padding(top = NuvioTheme.spacing.xl)
-        )
     }
 }
 
