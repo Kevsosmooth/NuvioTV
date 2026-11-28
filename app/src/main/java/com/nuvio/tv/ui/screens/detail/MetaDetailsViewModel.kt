@@ -22,7 +22,6 @@ import com.nuvio.tv.data.repository.ImdbEpisodeRatingsRepository
 import com.nuvio.tv.data.repository.MDBListRepository
 import com.nuvio.tv.data.repository.TraktCommentsService
 import com.nuvio.tv.data.repository.TraktRelatedService
-import com.nuvio.tv.data.repository.parseContentIds
 import com.nuvio.tv.domain.model.ContentType
 import com.nuvio.tv.domain.model.LibraryEntryInput
 import com.nuvio.tv.domain.model.LibrarySourceMode
@@ -495,7 +494,7 @@ class MetaDetailsViewModel @Inject constructor(
         }
 
         // Observe library/watchlist on the *same* (id, type) pair that
-        // `toggleLibrary` writes via `meta.toLibraryEntryInput()`. Falling back
+        // `toggleLibrary` writes via `meta.toLibraryEntryInput(preferredAddonBaseUrl)`. Falling back
         // to navigation (itemId, itemType) until meta loads keeps the button
         // responsive but pre-meta (when toggle is unavailable anyway).
         val canonicalKey = _uiState
@@ -2379,7 +2378,7 @@ class MetaDetailsViewModel @Inject constructor(
         }
         val meta = _uiState.value.meta ?: return
         viewModelScope.launch {
-            val input = meta.toLibraryEntryInput()
+            val input = meta.toLibraryEntryInput(preferredAddonBaseUrl)
             val wasInWatchlist = _uiState.value.isInWatchlist
             val wasInLibrary = _uiState.value.isInLibrary
             _uiState.update { it.copy(defaultLibraryTogglePending = true) }
@@ -2420,7 +2419,7 @@ class MetaDetailsViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.update { it.copy(pickerPending = true, pickerError = null) }
             runCatching {
-                val snapshot = libraryRepository.getMembershipSnapshot(meta.toLibraryEntryInput())
+                val snapshot = libraryRepository.getMembershipSnapshot(meta.toLibraryEntryInput(preferredAddonBaseUrl))
                 _uiState.update {
                     it.copy(
                         showListPicker = true,
@@ -2465,7 +2464,7 @@ class MetaDetailsViewModel @Inject constructor(
             _uiState.update { it.copy(pickerPending = true, pickerError = null) }
             runCatching {
                 libraryRepository.applyMembershipChanges(
-                    item = meta.toLibraryEntryInput(),
+                    item = meta.toLibraryEntryInput(preferredAddonBaseUrl),
                     changes = ListMembershipChanges(
                         desiredMembership = _uiState.value.pickerMembership
                     )
@@ -2521,7 +2520,7 @@ class MetaDetailsViewModel @Inject constructor(
             _uiState.update { it.copy(pickerPending = true) }
             runCatching {
                 libraryRepository.applyMembershipChanges(
-                    item = meta.toLibraryEntryInput(),
+                    item = meta.toLibraryEntryInput(preferredAddonBaseUrl),
                     changes = ListMembershipChanges(_uiState.value.pickerMembership),
                     confirmedRemovalProviders = confirmations.mapTo(linkedSetOf(), TrackingMembershipRemovalConfirmation::providerId)
                 )
@@ -3157,32 +3156,6 @@ class MetaDetailsViewModel @Inject constructor(
         } else {
             null
         }
-    }
-
-    private fun Meta.toLibraryEntryInput(): LibraryEntryInput {
-        val year = Regex("(\\d{4})").find(releaseInfo ?: "")
-            ?.groupValues
-            ?.getOrNull(1)
-            ?.toIntOrNull()
-        val parsedIds = parseContentIds(id)
-        return LibraryEntryInput(
-            itemId = id,
-            itemType = apiType,
-            title = name,
-            year = year,
-            traktId = parsedIds.trakt,
-            imdbId = parsedIds.imdb,
-            tmdbId = parsedIds.tmdb,
-            poster = poster,
-            posterShape = posterShape,
-            background = background,
-            logo = logo,
-            description = description,
-            releaseInfo = releaseInfo,
-            imdbRating = imdbRating,
-            genres = genres,
-            addonBaseUrl = preferredAddonBaseUrl
-        )
     }
 
     fun getNextEpisodeInfo(): String? {
