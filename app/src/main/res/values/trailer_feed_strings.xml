@@ -31,7 +31,7 @@
     <string name="trailer_feed_toast_removed">Removed from My List</string>
     <string name="trailer_feed_toast_not_interested">Got it, you\'ll see fewer like this</string>
 
-    <string name="trailer_feed_skip_forward">+10 s</string>
+    <string name="trailer_feed_skip_forward">+%1$d s</string>
     <string name="trailer_feed_skip_back">-%1$d s</string>
     <string name="trailer_feed_up_next">Up next: %1$s</string>
 
