@@ -9,7 +9,6 @@ import com.nuvio.tv.data.remote.api.TmdbApi
 import com.nuvio.tv.data.remote.api.TmdbVideoResult
 import com.nuvio.tv.data.remote.api.TrailerApi
 import java.time.Clock
-import java.net.URI
 import java.time.Instant
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
@@ -23,9 +22,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
 private const val TAG = "TrailerService"
-private const val TMDB_TRAILER_FALLBACK_LANGUAGE = "en-US"
 private val YOUTUBE_SOURCE_CACHE_TTL: Duration = Duration.ofHours(3)
-private val YOUTUBE_VIDEO_ID_REGEX = Regex("^[a-zA-Z0-9_-]{11}$")
 private const val MAX_YOUTUBE_CANDIDATES = 3
 
 // Top level so the lambda doesn't capture the TrailerService instance from its constructor call.
@@ -447,25 +444,6 @@ class TrailerService(
         return normalizeTmdbTrailerLanguage(rawLanguage)
     }
 
-    private fun isValidUrl(url: String?): Boolean {
-        if (url.isNullOrBlank()) return false
-        return url.startsWith("http://") || url.startsWith("https://")
-    }
-
-    private fun summarizeUrl(url: String): String {
-        return runCatching {
-            val uri = URI(url)
-            val host = uri.host ?: "unknown-host"
-            val path = uri.path ?: "/"
-            "$host$path"
-        }.getOrDefault(url.take(80))
-    }
-
-    private fun obfuscateYoutubeKey(key: String): String {
-        if (key.length <= 4) return "****"
-        return "***${key.takeLast(4)}"
-    }
-
     private fun getValidCachedYoutubeSource(youtubeKey: String): TrailerPlaybackSource? {
         val cached = youtubeSourceCache[youtubeKey] ?: return null
         val now = Instant.now(clock)
@@ -487,148 +465,9 @@ class TrailerService(
         youtubeSourceCache.clear()
     }
 
-    /**
-     * Extracts the YouTube URL expiration timestamp from the `/expire/EPOCH/` path segment.
-     */
-    private fun extractUrlExpireInstant(source: TrailerPlaybackSource): Instant? {
-        val url = source.videoUrl
-        val expireRegex = Regex("/expire/(\\d+)/")
-        val match = expireRegex.find(url) ?: return null
-        val epoch = match.groupValues[1].toLongOrNull() ?: return null
-        return Instant.ofEpochSecond(epoch)
-    }
-
-    private fun extractYouTubeVideoId(input: String): String? {
-        val trimmed = input.trim()
-        if (trimmed.matches(YOUTUBE_VIDEO_ID_REGEX)) return trimmed
-
-        return runCatching {
-            val uri = URI(trimmed)
-            val host = uri.host?.lowercase()?.removePrefix("www.") ?: return@runCatching null
-            when {
-                host == "youtu.be" -> {
-                    val id = uri.path?.trim('/')?.substringBefore('/')?.trim().orEmpty()
-                    id.takeIf { it.matches(YOUTUBE_VIDEO_ID_REGEX) }
-                }
-
-                host == "youtube.com" || host.endsWith(".youtube.com") -> {
-                    val path = uri.path.orEmpty()
-                    val query = uri.rawQuery.orEmpty()
-
-                    if (path.startsWith("/watch")) {
-                        query.split("&")
-                            .asSequence()
-                            .mapNotNull { entry ->
-                                val index = entry.indexOf('=')
-                                if (index <= 0) return@mapNotNull null
-                                val key = entry.substring(0, index)
-                                val value = entry.substring(index + 1)
-                                if (key == "v") value else null
-                            }
-                            .firstOrNull { it.matches(YOUTUBE_VIDEO_ID_REGEX) }
-                    } else {
-                        val segments = path.trim('/').split("/")
-                        val candidate = when (segments.firstOrNull()?.lowercase()) {
-                            "embed", "shorts", "live" -> segments.getOrNull(1)
-                            else -> null
-                        }
-                        candidate?.takeIf { it.matches(YOUTUBE_VIDEO_ID_REGEX) }
-                    }
-                }
-
-                else -> null
-            }
-        }.getOrNull()
-    }
-
     private data class CachedTrailerPlaybackSource(
         val playbackSource: TrailerPlaybackSource,
         val cachedAt: Instant,
         val expiresAt: Instant? = null
     )
-}
-
-internal fun normalizeTmdbTrailerLanguage(language: String?): String {
-    val normalized = language
-        ?.trim()
-        ?.replace('_', '-')
-        ?.takeIf { it.isNotBlank() }
-        ?: return TMDB_TRAILER_FALLBACK_LANGUAGE
-
-    val formatted = if (normalized.contains('-')) {
-        val parts = normalized.split("-", limit = 2)
-        val locale = parts[0].lowercase()
-        val region = parts.getOrNull(1)?.uppercase()?.takeIf { it.isNotBlank() }
-        if (region != null) "$locale-$region" else locale
-    } else {
-        normalized.lowercase()
-    }
-
-    if (formatted == "en") return TMDB_TRAILER_FALLBACK_LANGUAGE
-
-    // Map codes unsupported by TMDB to their closest equivalent
-    return when (formatted) {
-        "es-419" -> "es-MX"
-        else -> formatted
-    }
-}
-
-internal fun normalizeTmdbMediaType(type: String?): String? {
-    return when (type?.lowercase()) {
-        "movie", "film" -> "movie"
-        "tv", "series", "show", "tvshow" -> "tv"
-        else -> null
-    }
-}
-
-/**
- * Ranks candidates for the user's chosen TMDB trailer language first (e.g. "en-US",
- * "fr-FR"), falling back to English as a safety net when nothing matches that
- * language, and only then to whatever else is available.
- */
-internal fun rankTmdbVideoCandidates(
-    results: List<TmdbVideoResult>,
-    preferredLanguageCode: String = TMDB_TRAILER_FALLBACK_LANGUAGE
-): List<TmdbVideoResult> {
-    val preferredLanguage = preferredLanguageCode.substringBefore('-').lowercase()
-
-    fun languageRank(iso6391: String?): Int {
-        val lang = iso6391?.trim()?.lowercase()
-        return when {
-            lang == preferredLanguage -> 0
-            lang == "en" -> 1
-            else -> 2
-        }
-    }
-
-    return results
-        .asSequence()
-        .filter { (it.site ?: "").equals("YouTube", ignoreCase = true) }
-        .filter { !it.key.isNullOrBlank() }
-        .filter {
-            val normalizedType = it.type?.trim()?.lowercase()
-            normalizedType == "trailer" || normalizedType == "teaser"
-        }
-        .distinctBy { it.key }
-        .sortedWith(
-            compareBy<TmdbVideoResult> { videoTypePriority(it.type) }
-                .thenBy { languageRank(it.iso6391) }
-                .thenBy { if (it.official == true) 0 else 1 }
-                .thenByDescending { it.size ?: 0 }
-                .thenByDescending { parsePublishedAtEpoch(it.publishedAt) }
-        )
-        .toList()
-}
-
-private fun videoTypePriority(type: String?): Int {
-    return when (type?.trim()?.lowercase()) {
-        "trailer" -> 0
-        "teaser" -> 1
-        else -> 2
-    }
-}
-
-private fun parsePublishedAtEpoch(value: String?): Long {
-    if (value.isNullOrBlank()) return Long.MIN_VALUE
-    return runCatching { Instant.parse(value).toEpochMilli() }.getOrDefault(Long.MIN_VALUE)
 }
