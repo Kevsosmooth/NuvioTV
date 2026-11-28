@@ -27,7 +27,11 @@ data class TrailerFeedUiState(
     val captionText: String? = null,
     val inMyList: Boolean = false,
     val toast: FeedToast? = null,
-    val firstFrameShown: Boolean = false
+    val firstFrameShown: Boolean = false,
+    /** The last move went forward (Down); the switch slides up, else down. */
+    val movedForward: Boolean = true,
+    /** Latched once the info panel first hides while playing: side menu hidden, video full-bleed until the feed is left. */
+    val railHidden: Boolean = false
 )
 
 sealed interface TrailerFeedIntent {

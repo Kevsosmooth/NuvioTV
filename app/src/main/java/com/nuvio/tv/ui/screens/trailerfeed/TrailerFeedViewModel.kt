@@ -184,7 +184,7 @@ class TrailerFeedViewModel @Inject constructor(
         wantPlaying = true
         endHandled = false
         _uiState.update { it.copy(firstFrameShown = false, playIcon = null) }
-        timers.showInfo()
+        timers.holdInfo(false)
     }
 
     private fun onPlayback(state: FeedPlaybackState) {
@@ -216,12 +216,13 @@ class TrailerFeedViewModel @Inject constructor(
     /** Auto-advance moves on; with it off the trailer stays paused on its last frame and OK replays. */
     private fun onEnded() {
         wantPlaying = false
-        if (settings?.autoAdvance != false) move(forward = true)
+        if (settings?.autoAdvance != false) move(forward = true) else timers.holdInfo(true)
     }
 
     private fun move(forward: Boolean) {
         if (_uiState.value.item == null) return
         pendingNext = false
+        _uiState.update { it.copy(movedForward = forward) }
         val sample = watchSample()
         when (if (forward) session.next(sample) else session.previous(sample)) {
             FeedMoveResult.MOVED -> Unit
@@ -236,6 +237,7 @@ class TrailerFeedViewModel @Inject constructor(
         val ended = currentPlayback()?.ended == true
         wantPlaying = ended || !wantPlaying
         playback.setPlaying(wantPlaying)
+        timers.holdInfo(!wantPlaying)
         timers.flashPlayIcon(if (wantPlaying) FeedPlayIcon.PLAY else FeedPlayIcon.PAUSE)
     }
 

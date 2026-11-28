@@ -8,9 +8,10 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
- * The feed's self-hiding chrome: the info panel hides after [INFO_IDLE_MS] without a key, the
- * play/pause icon shows for [PLAY_ICON_MS] after a press, and the progress bar stays expanded for
- * [SEEK_EXPANDED_MS] after the last seek, adding up the skip while it is open.
+ * The feed's self-hiding chrome: the info panel hides after [INFO_IDLE_MS] without a key (never
+ * while [holdInfo] holds it, e.g. paused), the play/pause icon shows for [PLAY_ICON_MS] after a
+ * press, and the progress bar stays expanded for [SEEK_EXPANDED_MS] after the last seek, adding up
+ * the skip while it is open. The first idle hide also latches [TrailerFeedUiState.railHidden].
  */
 internal class FeedChromeTimers(
     private val scope: CoroutineScope,
@@ -19,14 +20,23 @@ internal class FeedChromeTimers(
     private var infoJob: Job? = null
     private var iconJob: Job? = null
     private var seekJob: Job? = null
+    private var infoHeld = false
 
     fun showInfo() {
         state.update { it.copy(infoVisible = true) }
         infoJob?.cancel()
+        infoJob = null
+        if (infoHeld) return
         infoJob = scope.launch {
             delay(INFO_IDLE_MS)
-            state.update { it.copy(infoVisible = false) }
+            state.update { it.copy(infoVisible = false, railHidden = true) }
         }
+    }
+
+    /** While [hold] the info panel stays up (reading a paused title); releasing restarts the idle timer. */
+    fun holdInfo(hold: Boolean) {
+        infoHeld = hold
+        showInfo()
     }
 
     fun flashPlayIcon(icon: FeedPlayIcon) {
@@ -59,7 +69,8 @@ internal class FeedChromeTimers(
         infoJob = null
         iconJob = null
         seekJob = null
-        state.update { it.copy(infoVisible = true, playIcon = null) }
+        infoHeld = false
+        state.update { it.copy(infoVisible = true, playIcon = null, railHidden = false) }
         collapseSeek()
     }
 
