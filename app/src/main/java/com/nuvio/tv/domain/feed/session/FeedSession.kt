@@ -28,6 +28,9 @@ interface FeedSession {
 
     fun close()
 
+    /** Opens a session in the background for the next [open] to adopt; no-op while one is in use. */
+    fun prewarm()
+
     fun next(sample: FeedWatchSample): FeedMoveResult
 
     fun previous(sample: FeedWatchSample): FeedMoveResult

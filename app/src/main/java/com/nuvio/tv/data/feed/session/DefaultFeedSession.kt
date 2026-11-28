@@ -7,6 +7,7 @@ import com.nuvio.tv.domain.feed.session.FeedQueueState
 import com.nuvio.tv.domain.feed.session.FeedSession
 import com.nuvio.tv.domain.feed.session.FeedWatchSample
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,12 +17,15 @@ import kotlinx.coroutines.flow.updateAndGet
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Provider
+import javax.inject.Singleton
 
 /**
  * The feed session lifecycle. Each [open] starts a fresh [FeedSessionQueue] (own pool, learning and
  * lookups) in a child of the caller's scope; [close] cancels it. A closed session's late writes are
- * ignored, because every write checks the generation it was opened with.
+ * ignored, because every write checks the generation it was opened with. [prewarm] opens one in
+ * the background so the next [open] within [WARM_MAX_AGE_MS] adopts it with titles already resolved.
  */
+@Singleton
 class DefaultFeedSession @Inject constructor(
     private val pools: Provider<FeedSessionPool>,
     private val learnings: Provider<FeedSessionLearning>,
@@ -36,8 +40,26 @@ class DefaultFeedSession @Inject constructor(
     private val generation = AtomicInteger()
     private var job: Job? = null
     private var queue: FeedSessionQueue? = null
+    private val warmScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) }
+    private var warm = false
+    private var warmedAtMs = 0L
 
     override fun open(scope: CoroutineScope) {
+        if (warm && queue != null && clock.now() - warmedAtMs < WARM_MAX_AGE_MS) {
+            warm = false
+            return
+        }
+        start(scope)
+    }
+
+    override fun prewarm() {
+        if (queue != null && !warm) return
+        start(warmScope)
+        warm = true
+        warmedAtMs = clock.now()
+    }
+
+    private fun start(scope: CoroutineScope) {
         close()
         val sessionJob = SupervisorJob(scope.coroutineContext[Job])
         val sessionScope = CoroutineScope(scope.coroutineContext + sessionJob)
@@ -57,6 +79,7 @@ class DefaultFeedSession @Inject constructor(
     }
 
     override fun close() {
+        warm = false
         generation.incrementAndGet()
         job?.cancel()
         queue?.cancel()
@@ -87,5 +110,9 @@ class DefaultFeedSession @Inject constructor(
             mutableState.updateAndGet { current ->
                 if (generation.get() == openedGeneration) transform(current) else current
             }
+    }
+
+    private companion object {
+        const val WARM_MAX_AGE_MS = 2 * 60 * 60 * 1_000L
     }
 }

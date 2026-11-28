@@ -15,6 +15,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -116,6 +117,32 @@ class TrailerFeedViewModelLifecycleTest {
         viewModel.enter()
         runCurrent()
         assertEquals(2, session.opens)
+    }
+
+    @Test
+    fun leavingPrewarmsTheNextFeed() = runTest {
+        val viewModel = harness.start(this)
+        assertEquals(0, session.prewarms)
+
+        viewModel.leave()
+        viewModel.leave()
+
+        assertEquals(1, session.prewarms)
+    }
+
+    @Test
+    fun enteringAPrewarmedFeedShowsItsCurrentTitleAtOnce() = runTest {
+        val viewModel = harness.create()
+        runCurrent()
+        session.load(feedItems(3))
+        runCurrent()
+        assertTrue(playback.shows.isEmpty())
+
+        viewModel.enter()
+        runCurrent()
+
+        assertEquals("tt0", playback.shows.single().first.current.key)
+        assertFalse(viewModel.uiState.value.railHidden)
     }
 
     @Test

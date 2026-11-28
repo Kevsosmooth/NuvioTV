@@ -84,8 +84,10 @@ class TrailerFeedViewModel @Inject constructor(
             FeedScreenPhase.PARKED -> resume()
             FeedScreenPhase.CLOSED -> {
                 phase = FeedScreenPhase.ACTIVE
+                timers.reset()
                 session.open(viewModelScope)
                 activatePlayback()
+                showWindowIfNew()
             }
         }
         timers.showInfo()
@@ -118,6 +120,7 @@ class TrailerFeedViewModel @Inject constructor(
         playback.release()
         timers.reset()
         _uiState.value = TrailerFeedUiState()
+        session.prewarm()
     }
 
     fun onIntent(intent: TrailerFeedIntent) {
@@ -173,8 +176,13 @@ class TrailerFeedViewModel @Inject constructor(
             move(forward = true)
             return
         }
+        showWindowIfNew()
+    }
+
+    /** Shows the current window unless it is already up; a prewarmed queue reaches here from [enter]. */
+    private fun showWindowIfNew() {
         if (phase != FeedScreenPhase.ACTIVE) return
-        val window = feedWindowFor(queue) ?: return
+        val window = feedWindowFor(session.state.value) ?: return
         if (window == shownWindow) return
         shownWindow = window
         playback.show(window)

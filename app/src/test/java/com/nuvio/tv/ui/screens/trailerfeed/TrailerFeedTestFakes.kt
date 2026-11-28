@@ -30,6 +30,8 @@ class FakeFeedSession : FeedSession {
         private set
     var closes = 0
         private set
+    var prewarms = 0
+        private set
     var forcedNext: FeedMoveResult? = null
     val samples = mutableListOf<FeedWatchSample>()
     val actions = mutableListOf<FeedActionKind>()
@@ -46,6 +48,10 @@ class FakeFeedSession : FeedSession {
     override fun close() {
         closes++
         queue.value = FeedQueueState()
+    }
+
+    override fun prewarm() {
+        prewarms++
     }
 
     override fun next(sample: FeedWatchSample): FeedMoveResult {
