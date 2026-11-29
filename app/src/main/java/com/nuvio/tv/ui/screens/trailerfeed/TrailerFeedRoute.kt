@@ -21,11 +21,13 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.nuvio.tv.ui.screens.ambient.LocalAmbientIdleController
 import com.nuvio.tv.ui.screens.detail.requestFocusAfterFrames
 
 /**
  * The Trailer Feed destination: wires [TrailerFeedViewModel] to the screen lifecycle (enter on
- * composition and ON_START, park on ON_STOP, park or leave on dispose), maps remote keys through
+ * composition and ON_START, park on ON_STOP or under the app screensaver, park or leave on
+ * dispose), maps remote keys through
  * [FeedKeyMapper] and hands Detail trips to [onOpenDetail].
  */
 @Composable
@@ -59,6 +61,17 @@ fun TrailerFeedRoute(
 
     LaunchedEffect(viewModel) {
         viewModel.detailTrips.collect { trip -> currentOnOpenDetail(trip) }
+    }
+
+    // The app screensaver covers the feed without stopping the activity: park under it like ON_STOP.
+    val ambient = LocalAmbientIdleController.current
+    LaunchedEffect(ambient, viewModel, lifecycleOwner) {
+        ambient?.isShowing?.collect { showing ->
+            when {
+                showing -> viewModel.park()
+                lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) -> viewModel.enter()
+            }
+        }
     }
 
     LaunchedEffect(state.mode) {
