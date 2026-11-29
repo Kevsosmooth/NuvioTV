@@ -88,4 +88,34 @@ class TrailerServiceYouTubeSessionCacheTest {
         coVerify(exactly = 2) { extractor.extractPlaybackSource("https://www.youtube.com/watch?v=dQw4w9WgXcQ") }
         coVerify(exactly = 1) { trailerApi.getTrailer(any(), any(), any()) }
     }
+
+    @Test
+    fun `height override replaces the setting cap and is cached apart`() = runTest {
+        val trailerApi = mockk<TrailerApi>()
+        val tmdbApi = mockk<TmdbApi>()
+        val extractor = mockk<InAppYouTubeExtractor>()
+        val tmdbSettingsDataStore = mockk<TmdbSettingsDataStore>()
+        val tmdbService = mockk<TmdbService>()
+        every { tmdbSettingsDataStore.settings } returns MutableStateFlow(TmdbSettings(language = "en"))
+        every { tmdbService.apiKey() } returns "tmdb-key"
+        val service = TrailerService(
+            trailerApi, tmdbApi, extractor, tmdbSettingsDataStore, tmdbService,
+            maxTrailerVideoHeight = { 2160 }
+        )
+        val url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+        coEvery { extractor.extractPlaybackSource(url, 720) } returns
+            TrailerPlaybackSource(videoUrl = "https://cdn.example/720.mp4")
+        coEvery { extractor.extractPlaybackSource(url, 2160) } returns
+            TrailerPlaybackSource(videoUrl = "https://cdn.example/2160.mp4")
+
+        val capped = service.getTrailerPlaybackSourceFromYouTubeUrl(url, maxHeightOverride = 720)
+        val cappedAgain = service.getTrailerPlaybackSourceFromYouTubeUrl(url, maxHeightOverride = 720)
+        val uncapped = service.getTrailerPlaybackSourceFromYouTubeUrl(url)
+
+        assertEquals("https://cdn.example/720.mp4", capped?.videoUrl)
+        assertEquals("https://cdn.example/720.mp4", cappedAgain?.videoUrl)
+        assertEquals("https://cdn.example/2160.mp4", uncapped?.videoUrl)
+        coVerify(exactly = 1) { extractor.extractPlaybackSource(url, 720) }
+        coVerify(exactly = 1) { extractor.extractPlaybackSource(url, 2160) }
+    }
 }

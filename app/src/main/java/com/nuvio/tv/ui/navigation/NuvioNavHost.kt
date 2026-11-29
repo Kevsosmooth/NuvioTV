@@ -71,6 +71,7 @@ import com.nuvio.tv.ui.screens.cast.CastDetailScreen
 import com.nuvio.tv.ui.screens.profile.ProfileSelectionMode
 import com.nuvio.tv.ui.screens.profile.ProfileSelectionScreen
 import com.nuvio.tv.ui.screens.tmdb.TmdbEntityBrowseScreen
+import com.nuvio.tv.ui.screens.trailerfeed.TrailerFeedRoute
 import com.nuvio.tv.ui.screens.home.HeroBackdropState
 
 @Composable
@@ -1278,6 +1279,12 @@ private fun PlaybackNavHost(
                     )
                 }
             )
+        }
+
+        if (AppFeaturePolicy.inAppTrailerPlaybackEnabled) {
+            rootComposable(Screen.TrailerFeed.route, withInset = false) {
+                TrailerFeedRoute(onOpenDetail = navController::openFeedDetailTrip)
+            }
         }
 
         rootComposable(Screen.Library.route) {

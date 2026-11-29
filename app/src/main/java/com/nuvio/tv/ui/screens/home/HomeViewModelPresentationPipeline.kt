@@ -562,6 +562,7 @@ private suspend fun HomeViewModel.fetchExternalMetaOutcome(item: MetaPreview): E
     }
 
 internal fun HomeViewModel.onItemFocusPipeline(item: MetaPreview) {
+    homeFocusFeedTracker.onFocus(item.id, item.genres)
     if (startupGracePeriodActive) {
         deferredEnrichItem = item
         return

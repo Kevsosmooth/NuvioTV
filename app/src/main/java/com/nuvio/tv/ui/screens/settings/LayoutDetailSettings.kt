@@ -111,6 +111,7 @@ internal fun LayoutDetailPageSection(
             onToggle = { onEvent(LayoutSettingsEvent.SetTrailerSubtitlesEnabled(!uiState.trailerSubtitlesEnabled)) }
         )
     }
+    if (AppFeaturePolicy.inAppTrailerPlaybackEnabled) TrailerFeedSettingsSection()
     SettingsToggleRow(
         title = stringResource(R.string.layout_trailer_button),
         subtitle = stringResource(R.string.layout_trailer_button_sub),

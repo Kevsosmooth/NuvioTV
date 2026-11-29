@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="nav_trailers">Trailers</string>
+
+    <string name="trailer_feed_type_movie">Movie</string>
+    <string name="trailer_feed_type_series">Series</string>
+
+    <string name="trailer_feed_reason_because_watched">Because you watched %1$s</string>
+    <string name="trailer_feed_reason_new_this_year">New this year</string>
+    <string name="trailer_feed_reason_popular">Popular right now</string>
+
+    <string name="trailer_feed_badge_watched">Watched</string>
+    <string name="trailer_feed_badge_percent_watched">%1$d%% watched</string>
+    <string name="trailer_feed_badge_episode_next">S%1$d E%2$d next</string>
+    <string name="trailer_feed_badge_episode_started">S%1$d E%2$d started</string>
+
+    <plurals name="trailer_feed_seasons">
+        <item quantity="one">%d season</item>
+        <item quantity="other">%d seasons</item>
+    </plurals>
+
+    <string name="trailer_feed_action_watch_now">Watch now</string>
+    <string name="trailer_feed_action_details">Details</string>
+    <string name="trailer_feed_action_my_list_add">Add to My List</string>
+    <string name="trailer_feed_action_my_list_remove">Remove from My List</string>
+    <string name="trailer_feed_action_not_interested">Not interested</string>
+
+    <string name="trailer_feed_toast_first">You\'re at the first trailer</string>
+    <string name="trailer_feed_toast_last">That\'s the last trailer</string>
+    <string name="trailer_feed_toast_added">Added to My List</string>
+    <string name="trailer_feed_toast_removed">Removed from My List</string>
+    <string name="trailer_feed_toast_not_interested">Got it, you\'ll see fewer like this</string>
+
+    <string name="trailer_feed_skip_forward">+%1$d s</string>
+    <string name="trailer_feed_skip_back">-%1$d s</string>
+    <string name="trailer_feed_up_next">Up next: %1$s</string>
+
+    <string name="trailer_feed_empty">No trailers to show right now</string>
+
+    <string name="trailer_feed_cd_play">Play</string>
+    <string name="trailer_feed_cd_pause">Pause</string>
+
+    <string name="trailer_feed_settings_group">Trailer feed</string>
+    <string name="trailer_feed_settings_watched">Titles I\'ve watched</string>
+    <string name="trailer_feed_settings_watched_sub">Choose which titles you\'ve already watched stay in the feed.</string>
+    <string name="trailer_feed_settings_watched_hide_started">Hide started or finished</string>
+    <string name="trailer_feed_settings_watched_hide_finished">Hide finished only</string>
+    <string name="trailer_feed_settings_watched_show_all">Show all</string>
+    <string name="trailer_feed_settings_auto_advance">Auto-advance</string>
+    <string name="trailer_feed_settings_auto_advance_sub">Move to the next trailer when one ends.</string>
+    <string name="trailer_feed_settings_sound">Start with sound</string>
+    <string name="trailer_feed_settings_sound_sub">Play trailers in the feed with sound on.</string>
+    <string name="trailer_feed_settings_captions">Captions</string>
+    <string name="trailer_feed_settings_captions_sub">Show captions on feed trailers when available.</string>
+    <string name="trailer_feed_settings_up_next">Up next chip</string>
+    <string name="trailer_feed_settings_up_next_sub">Show the name of the next trailer in the corner.</string>
+    <string name="trailer_feed_settings_reset">Reset feed learning</string>
+    <string name="trailer_feed_settings_reset_sub">Forget what the feed has learned about your taste and start fresh.</string>
+    <string name="trailer_feed_settings_reset_done">Feed learning reset</string>
+</resources>
