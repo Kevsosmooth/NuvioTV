@@ -21,14 +21,17 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.nuvio.tv.LocalContentFocusRequester
+import com.nuvio.tv.LocalSidebarExpanded
+import com.nuvio.tv.ui.navigation.RootRailVisibility
 import com.nuvio.tv.ui.screens.ambient.LocalAmbientIdleController
 import com.nuvio.tv.ui.screens.detail.requestFocusAfterFrames
 
 /**
  * The Trailer Feed destination: wires [TrailerFeedViewModel] to the screen lifecycle (enter on
  * composition and ON_START, park on ON_STOP or under the app screensaver, park or leave on
- * dispose), maps remote keys through
- * [FeedKeyMapper] and hands Detail trips to [onOpenDetail].
+ * dispose), maps remote keys through [FeedKeyMapper], opens the side menu on Back while watching
+ * and hands Detail trips to [onOpenDetail].
  */
 @Composable
 fun TrailerFeedRoute(
@@ -78,10 +81,13 @@ fun TrailerFeedRoute(
         if (state.mode == FeedMode.WATCH) surfaceFocus.requestFocusAfterFrames()
     }
 
-    val backIntent = FeedKeyMapper.backIntent(state.mode)
-    BackHandler(enabled = backIntent != null) {
-        backIntent?.let(viewModel::onIntent)
+    // Above the nav host's own Back (which would pop to Home) until the side menu is open.
+    BackHandler(enabled = !LocalSidebarExpanded.current) {
+        val intent = FeedKeyMapper.backIntent(state.mode)
+        if (intent != null) viewModel.onIntent(intent) else RootRailVisibility.requestMenu()
     }
+    // The root scaffold hands focus back through this when the side menu closes.
+    val contentFocus = LocalContentFocusRequester.current
 
     TrailerFeedContent(
         state = state,
@@ -89,6 +95,7 @@ fun TrailerFeedRoute(
         onIntent = viewModel::onIntent,
         modifier = Modifier
             .focusRequester(surfaceFocus)
+            .then(if (contentFocus != FocusRequester.Default) Modifier.focusRequester(contentFocus) else Modifier)
             .focusable()
             .onPreviewKeyEvent { keyEvent ->
                 handleFeedKey(keyEvent.nativeKeyEvent, state.mode, mapper, focusManager, viewModel::onIntent)
