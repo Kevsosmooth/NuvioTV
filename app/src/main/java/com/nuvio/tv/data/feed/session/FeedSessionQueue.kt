@@ -7,14 +7,14 @@ import com.nuvio.tv.domain.feed.rank.FeedEvent
 import com.nuvio.tv.domain.feed.rank.FeedGenreBlock
 import com.nuvio.tv.domain.feed.rank.FeedReason
 import com.nuvio.tv.domain.feed.rank.FeedScoredCandidate
-import com.nuvio.tv.domain.feed.rank.feedAliasesOf
 import com.nuvio.tv.domain.feed.rank.sharesAliasWith
 import com.nuvio.tv.domain.feed.session.FeedItem
 import com.nuvio.tv.domain.feed.session.FeedMoveResult
 import com.nuvio.tv.domain.feed.session.FeedPhase
 import com.nuvio.tv.domain.feed.session.FeedQueueState
+import com.nuvio.tv.domain.feed.session.FeedResumePoint
+import com.nuvio.tv.domain.feed.session.FeedSnapshot
 import com.nuvio.tv.domain.feed.session.FeedWatchSample
-import com.nuvio.tv.domain.feed.source.FeedWatchedFilter
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -41,6 +41,9 @@ internal interface FeedStateCell {
  * title is pulled. Moves never wrap. Every move, action and watch change re-plans the titles after
  * the pinned head (current plus device preload) from the whole re-ranked pool. One [mutex] guards
  * every queue mutation except the index move itself, which is a compare-and-set on the state.
+ *
+ * A saved place ([FeedQueueRestore]) is restored first: its titles enter the queue in saved order,
+ * the saved current one with its resume point, while the pool starts in parallel. [place] saves it.
  */
 internal class FeedSessionQueue(
     private val pool: FeedSessionPool,
@@ -50,14 +53,28 @@ internal class FeedSessionQueue(
     private val preloadAhead: Int,
     private val now: () -> Long,
     private val scope: CoroutineScope,
-    private val cell: FeedStateCell
+    private val cell: FeedStateCell,
+    engine: FeedFollowUpEngine,
+    private val restore: FeedQueueRestore
 ) {
     private val mutex = Mutex()
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private val seenKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val followUps = FeedQueueFollowUps(
+        engine, pool, mutex, { pageRequestLocked(cell.value.items) }, { replanLocked(keepAll = false) }, ::wakeUp
+    )
+    private val place = FeedQueuePlace(restore, scope, ::onShown, ::savedCandidates)
+
+    /** When this queue was built: the visit the seen policy and follow-ups measure from. */
+    private val visitStartMs = now()
 
     @Volatile
     private var exhausted = false
+
+    /** When the place this queue restored was saved; null when it restored none (or not yet). */
+    @Volatile
+    var restoredSavedAtMs: Long? = null
+        private set
 
     // Guarded by mutex.
     private var ready = false
@@ -66,6 +83,9 @@ internal class FeedSessionQueue(
     private var watch = FeedWatchSnapshot()
     private val droppedIds = HashSet<String>()
     private val removedIds = HashSet<String>()
+    private val restoredIds = HashSet<String>()
+    private var restoring = false
+    private var catchUpPages = 0
 
     fun start() {
         scope.launch {
@@ -85,6 +105,20 @@ internal class FeedSessionQueue(
 
     fun cancel() = ahead.cancelAll()
 
+    /** The screen uses this queue from now on. */
+    fun activate() = place.activate(cell.value)
+
+    /** The screen left at [positionMs] into the current trailer: keep that place and save it. */
+    fun hold(positionMs: Long) {
+        place.release()
+        val state = cell.value
+        val current = state.items.getOrNull(state.index) ?: return
+        cell.update { it.copy(resume = FeedResumePoint(current.key, positionMs)) }
+        place.save(positionMs)
+    }
+
+    fun checkpoint(positionMs: Long) = place.save(positionMs)
+
     fun next(sample: FeedWatchSample): FeedMoveResult = move(sample, forward = true)
 
     fun previous(sample: FeedWatchSample): FeedMoveResult = move(sample, forward = false)
@@ -92,14 +126,17 @@ internal class FeedSessionQueue(
     fun onAction(kind: FeedActionKind) {
         val current = cell.value.let { it.items.getOrNull(it.index) } ?: return
         scope.launch {
-            learning.learn(FeedEvent.Action(current.candidate, kind))
-            if (kind != FeedActionKind.NOT_INTERESTED) return@launch
-            mutex.withLock {
-                removeLocked(current.key)
-                block = pool.nextBlock(block, current.candidate.mainGenre)
-                replanLocked(keepAll = false)
+            val event = FeedEvent.Action(current.candidate, kind)
+            learning.learn(event)
+            if (kind == FeedActionKind.NOT_INTERESTED) {
+                mutex.withLock {
+                    removeLocked(current.key)
+                    block = pool.nextBlock(block, current.candidate.mainGenre)
+                    replanLocked(keepAll = false)
+                }
+                wake.trySend(Unit)
             }
-            wake.trySend(Unit)
+            followUps.onEvent(event, current)
         }
     }
 
@@ -112,7 +149,13 @@ internal class FeedSessionQueue(
 
     /** Rule 1: seeds, decayed profile, tier plan and prior; the pump then mixes page 0. */
     private suspend fun openWith(snapshot: FeedWatchSnapshot) {
-        mutex.withLock { watch = snapshot }
+        val saved = restore.take()
+        restoredSavedAtMs = saved?.savedAtMs
+        val lookups = mutex.withLock {
+            watch = snapshot
+            saved?.let(::beginRestoreLocked)
+        }
+        if (saved != null && lookups != null) scope.launch { replay(saved, lookups) }
         val started = try {
             val seeds = pool.loadSeeds()
             pool.start(seeds, learning.open(seeds))
@@ -131,28 +174,21 @@ internal class FeedSessionQueue(
         var left: FeedItem? = null
         cell.update { state ->
             left = state.items.getOrNull(state.index)
-            val target = if (forward) state.index + 1 else state.index - 1
-            result = when {
-                forward && state.index < state.items.size && target < state.items.size -> FeedMoveResult.MOVED
-                forward -> if (exhausted) FeedMoveResult.AT_LAST else FeedMoveResult.WAITING
-                target >= 0 && state.items.isNotEmpty() -> FeedMoveResult.MOVED
-                else -> FeedMoveResult.AT_FIRST
-            }
-            if (result != FeedMoveResult.MOVED) return@update state
-            state.copy(phase = FeedPhase.READY, index = target.coerceAtMost(state.items.lastIndex))
+            result = state.moveResult(forward, exhausted)
+            if (result == FeedMoveResult.MOVED) state.moved(forward) else state
         }
         if (result != FeedMoveResult.MOVED) return result
         markCurrentSeen()
         val leftItem = left
         scope.launch {
-            if (leftItem != null) {
-                learning.learn(FeedEvent.TrailerLeft(leftItem.candidate, fractionOf(sample), sample.watchedMs))
-            }
+            val event = leftItem?.let { FeedEvent.TrailerLeft(it.candidate, sample.watchedFraction(), sample.watchedMs) }
+            if (event != null) learning.learn(event)
             mutex.withLock {
                 if (forward) block = pool.nextBlock(block, null)
                 replanLocked(keepAll = false)
             }
             wake.trySend(Unit)
+            if (event != null && leftItem != null) followUps.onEvent(event, leftItem)
         }
         return result
     }
@@ -167,13 +203,19 @@ internal class FeedSessionQueue(
         }
     }
 
-    /** Rules 3 and 6: page at [PAGE_AT] from the end, a re-ranked round when dry, else resolve. */
+    /**
+     * Rules 3 and 6: page at [PAGE_AT] from the end (or to catch up while the plan is short of fresh
+     * titles), a re-ranked round when dry, else resolve. Idle while restoring, so the restore's
+     * lookups are never cancelled by a prefetch.
+     */
     private fun nextStepLocked(): FillStep {
-        if (!ready) return FillStep.Idle
+        if (!ready || restoring) return FillStep.Idle
         val state = cell.value
         if (state.items.size >= state.index + 1 + AHEAD) return FillStep.Idle
-        if (planned.size <= PAGE_AT && !pool.dry) {
-            return FillStep.Page(pool.nextPageRequest(learning.profile, watch, blockedIds(state.items)))
+        val catchUp = pool.freshShort && catchUpPages < pool.maxCatchUpPages
+        if (!pool.dry && (planned.size <= PAGE_AT || catchUp)) {
+            if (planned.size > PAGE_AT) catchUpPages++
+            return FillStep.Page(pageRequestLocked(state.items))
         }
         if (planned.isEmpty()) replanLocked(keepAll = true)
         if (planned.isEmpty()) {
@@ -204,21 +246,53 @@ internal class FeedSessionQueue(
         mutex.withLock { acceptLocked(step.head, item) }
     }
 
-    /** Rule 2: only a resolved, not yet queued title enters the queue. */
     private fun acceptLocked(head: FeedScoredCandidate, item: FeedItem?) {
         if (planned.firstOrNull() != head) return
         planned = planned.drop(1)
+        appendLocked(head.candidate, item, resumeAtMs = null)
+    }
+
+    /**
+     * Rule 2: only a resolved, not yet queued title enters the queue; [resumeAtMs] makes it the
+     * resume point. Returns false when [candidate] was dropped.
+     */
+    private fun appendLocked(candidate: FeedCandidate, item: FeedItem?, resumeAtMs: Long?): Boolean {
         val queued = cell.value.items
-        if (item == null || queued.any { it.key == item.key || it.candidate.sharesAliasWith(head.candidate.ids) }) {
-            droppedIds += head.candidate.ids
-            return
+        if (item == null || queued.any { it.key == item.key || it.candidate.sharesAliasWith(candidate.ids) }) {
+            droppedIds += candidate.ids
+            return false
         }
         val decorated = item.copy(
             reason = FeedReason.forCandidate(item.candidate, now(), pool.reasonTitles),
             badge = FeedWatchBadgeMapper.badgeFor(item.candidate, item.meta, watch)
         )
-        cell.update { state -> state.copy(phase = FeedPhase.READY, items = state.items + decorated) }
+        val resume = resumeAtMs?.let { FeedResumePoint(item.key, it) }
+        cell.update { state ->
+            state.copy(phase = FeedPhase.READY, items = state.items + decorated, resume = resume ?: state.resume)
+        }
         markCurrentSeen()
+        return true
+    }
+
+    /** Starts restoring [saved]: its titles are queued ahead of any plan, so pages never bring them again. */
+    private fun beginRestoreLocked(saved: FeedSnapshot): List<Deferred<FeedItem?>> {
+        restoring = true
+        saved.candidates.flatMapTo(restoredIds) { it.ids }
+        return saved.candidates.map(ahead::lookupFor)
+    }
+
+    /** Appends the saved titles in saved order; a restored title is kept on re-plans like a shown one. */
+    private suspend fun replay(saved: FeedSnapshot, lookups: List<Deferred<FeedItem?>>) {
+        restore.replay(saved, lookups) { candidate, item, resumeAtMs ->
+            mutex.withLock {
+                if (item != null && appendLocked(candidate, item, resumeAtMs)) seenKeys += item.key
+            }
+        }
+        mutex.withLock {
+            restoring = false
+            if (ready) replanLocked(keepAll = true)
+        }
+        wake.trySend(Unit)
     }
 
     /**
@@ -239,74 +313,61 @@ internal class FeedSessionQueue(
             played = state.items.take(index).map { it.candidate },
             pinned = state.items.drop(index).map { it.candidate },
             block = block,
-            excludedIds = blockedIds(state.items)
+            excludedIds = blockedIds(state.items),
+            signals = followUps.signals(visitStartMs)
         )
         if (planned.isNotEmpty()) exhausted = false
     }
 
-    /** Rule 8: watched titles leave the unseen queue ahead; badges follow the same data. */
     private suspend fun onWatch(snapshot: FeedWatchSnapshot) {
         mutex.withLock {
             watch = snapshot
-            cell.update { state ->
-                val kept = state.items.filterIndexed { position, item ->
-                    position <= state.index || item.key in seenKeys || allowedBy(snapshot, item)
-                }
-                state.copy(items = kept.map { it.copy(badge = FeedWatchBadgeMapper.badgeFor(it.candidate, it.meta, snapshot)) })
-            }
+            cell.update { it.watchedAway(snapshot, seenKeys) }
             if (ready) replanLocked(keepAll = true)
         }
         wake.trySend(Unit)
     }
 
-    /** Rules 7 and 9: removes [key]; a removed current is replaced by the next title in place. */
     private fun removeLocked(key: String) {
         val removed = cell.value.items.firstOrNull { it.key == key } ?: return
         removedIds += removed.candidate.ids
-        cell.update { state ->
-            val position = state.items.indexOfFirst { it.key == key }
-            if (position < 0) return@update state
-            val items = state.items.filterIndexed { index, _ -> index != position }
-            val index = if (position < state.index) state.index - 1 else state.index
-            val phase = when {
-                index < items.size -> FeedPhase.READY
-                items.isEmpty() && exhausted -> FeedPhase.EMPTY
-                else -> FeedPhase.LOADING
-            }
-            state.copy(phase = phase, items = items, index = index)
-        }
+        cell.update { it.without(key, exhausted) }
         markCurrentSeen()
     }
 
-    /** Nothing left to plan: the last queued title is the end (or the feed is empty). */
     private fun exhaustLocked() {
         exhausted = true
-        cell.update { state ->
-            when {
-                state.items.isEmpty() -> state.copy(phase = FeedPhase.EMPTY, index = 0)
-                state.index >= state.items.size -> state.copy(phase = FeedPhase.READY, index = state.items.lastIndex)
-                else -> state
-            }
-        }
+        cell.update { it.ended() }
         markCurrentSeen()
     }
 
+    /** Keeps the current title on re-plans and tells [place] it may have changed. */
     private fun markCurrentSeen() {
         val state = cell.value
         state.items.getOrNull(state.index)?.let { seenKeys += it.key }
+        place.onCurrent(state)
     }
+
+    private fun onShown(candidate: FeedCandidate) {
+        followUps.onShown(candidate)
+        scope.launch { learning.learn(FeedEvent.TrailerShown(candidate)) }
+    }
+
+    /** The saved place: the current title, then the queue and the plan after it. */
+    private suspend fun savedCandidates(): List<FeedCandidate> = mutex.withLock {
+        val state = cell.value
+        state.items.drop(state.index).map { it.candidate } + planned.map { it.candidate }
+    }
+
+    private fun wakeUp() {
+        wake.trySend(Unit)
+    }
+
+    private fun pageRequestLocked(items: List<FeedItem>): FeedMixRequest =
+        pool.nextPageRequest(learning.profile, watch, blockedIds(items))
 
     private fun blockedIds(items: List<FeedItem>): Set<String> =
-        items.flatMapTo(HashSet()) { it.candidate.ids } + droppedIds + removedIds
-
-    private fun allowedBy(snapshot: FeedWatchSnapshot, item: FeedItem): Boolean {
-        val aliases = item.candidate.ids + feedAliasesOf(item.meta.id, item.meta.imdbId)
-        val widened: FeedCandidate = item.candidate.copy(ids = aliases)
-        return FeedWatchedFilter.apply(listOf(widened), snapshot.states, snapshot.mode).isNotEmpty()
-    }
-
-    private fun fractionOf(sample: FeedWatchSample): Double =
-        if (sample.durationMs <= 0L) 0.0 else (sample.watchedMs.toDouble() / sample.durationMs).coerceIn(0.0, 1.0)
+        items.flatMapTo(HashSet()) { it.candidate.ids } + droppedIds + removedIds + restoredIds
 
     private sealed interface FillStep {
         data object Idle : FillStep

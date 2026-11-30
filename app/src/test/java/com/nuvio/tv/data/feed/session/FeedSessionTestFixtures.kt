@@ -10,8 +10,11 @@ import com.nuvio.tv.data.local.TrailerSettingsDataStore
 import com.nuvio.tv.domain.feed.FEED_TEST_NOW
 import com.nuvio.tv.domain.feed.feedCandidate
 import com.nuvio.tv.domain.feed.rank.FeedCandidate
+import com.nuvio.tv.domain.feed.rank.FeedEvent
+import com.nuvio.tv.domain.feed.rank.FeedPlanStages
 import com.nuvio.tv.domain.feed.rank.FeedProfile
 import com.nuvio.tv.domain.feed.rank.FeedReason
+import com.nuvio.tv.domain.feed.rank.FeedSessionSignals
 import com.nuvio.tv.domain.feed.rank.FeedSourceKind
 import com.nuvio.tv.domain.feed.source.FeedAliasResolver
 import com.nuvio.tv.domain.feed.source.FeedCandidateSource
@@ -19,6 +22,8 @@ import com.nuvio.tv.domain.feed.source.FeedSeed
 import com.nuvio.tv.domain.feed.source.FeedSeedProvider
 import com.nuvio.tv.domain.feed.session.FeedDeviceLimits
 import com.nuvio.tv.domain.feed.session.FeedItem
+import com.nuvio.tv.domain.feed.session.FeedSnapshot
+import com.nuvio.tv.domain.feed.session.FeedSnapshotStore
 import com.nuvio.tv.domain.feed.session.FeedTrailer
 import com.nuvio.tv.domain.feed.session.FeedWatchBadge
 import com.nuvio.tv.domain.model.ContentType
@@ -31,6 +36,7 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.TestScope
@@ -139,35 +145,103 @@ class FakeFeedItemResolver(
     }
 }
 
-/** A session over [sources] with fake stores, a pinned clock and seeded randomness. */
+/** The snapshot store of each profile ([profileId] picks the active one), recording writes and clears. */
+class FakeFeedSnapshotStore(private val profileId: () -> Int) : FeedSnapshotStore {
+    val saved = HashMap<Int, FeedSnapshot>()
+    val writes = mutableListOf<FeedSnapshot>()
+    var clears = 0
+        private set
+
+    override suspend fun read(): FeedSnapshot? = saved[profileId()]
+
+    override suspend fun write(snapshot: FeedSnapshot) {
+        writes += snapshot
+        saved[profileId()] = snapshot
+    }
+
+    override suspend fun clear() {
+        clears++
+        saved.remove(profileId())
+    }
+}
+
+/** A follow-up engine that records what it is told and answers each event with [result]. */
+class RecordingFeedFollowUpEngine(
+    private val result: (FeedEvent) -> FeedFollowUpResult = { FeedFollowUpResult.NONE }
+) : FeedFollowUpEngine {
+    val events = mutableListOf<Pair<FeedEvent, FeedItem>>()
+    val pools = mutableListOf<List<FeedCandidate>>()
+    val shown = mutableListOf<FeedCandidate>()
+
+    override suspend fun onEvent(event: FeedEvent, item: FeedItem, pool: List<FeedCandidate>): FeedFollowUpResult {
+        events += event to item
+        pools += pool
+        return result(event)
+    }
+
+    override fun onShown(candidate: FeedCandidate) {
+        shown += candidate
+    }
+
+    override fun signals(visitStartMs: Long): FeedSessionSignals =
+        FeedSessionSignals(visitStartMs, followUp = null, demotions = emptyMap())
+}
+
+/** A pool over [sources] with [seeds], a plain tier plan and no alias widening; [stages] replace the real ones. */
+fun feedTestPool(
+    sources: Set<FeedCandidateSource>,
+    clock: FeedSessionClock,
+    seeds: List<FeedSeed> = emptyList(),
+    stages: FeedPlanStages? = null
+): FeedSessionPool {
+    val tierResolver = mockk<FeedTierResolver> {
+        coEvery { resolve(any()) } answers {
+            FeedTierResolver.planFor(firstArg(), false, false, MoreLikeThisSourcePreference.TRAKT)
+        }
+    }
+    val seedProvider = object : FeedSeedProvider {
+        override suspend fun seeds(): List<FeedSeed> = seeds
+    }
+    val aliasResolver = object : FeedAliasResolver {
+        override suspend fun resolve(candidates: List<FeedCandidate>): List<FeedCandidate> = candidates
+    }
+    val mixer = FeedCandidateMixer(sources)
+    return if (stages == null) {
+        FeedSessionPool(seedProvider, tierResolver, mixer, aliasResolver, clock)
+    } else {
+        FeedSessionPool(seedProvider, tierResolver, mixer, aliasResolver, clock, stages)
+    }
+}
+
+/**
+ * A session over [sources] in [scope] (tests pass `backgroundScope`) with fake stores, a settable
+ * clock ([nowMs]) and active profile ([profileId]), and seeded randomness. Each queue gets its own
+ * [RecordingFeedFollowUpEngine] answering with [followUp]; [engines] lists them in creation order.
+ */
 class FeedSessionHarness(
+    scope: CoroutineScope,
     sources: Set<FeedCandidateSource>,
     seeds: List<FeedSeed> = emptyList(),
     val resolver: FakeFeedItemResolver = FakeFeedItemResolver(),
-    preload: Int = 1
+    preload: Int = 1,
+    stages: FeedPlanStages? = null,
+    followUp: (FeedEvent) -> FeedFollowUpResult = { FeedFollowUpResult.NONE }
 ) {
     val progress = MutableStateFlow<List<WatchProgress>>(emptyList())
     val finishedIds = MutableStateFlow<Set<String>>(emptySet())
     val settings = MutableStateFlow(TrailerSettings())
     var stored = FeedProfile()
         private set
+    var nowMs = FEED_TEST_NOW
+    var profileId = 1
+    val snapshots = FakeFeedSnapshotStore { profileId }
+    val engines = mutableListOf<RecordingFeedFollowUpEngine>()
 
-    private val clock = FeedSessionClock({ FEED_TEST_NOW }, Random(SEED))
+    private val clock = FeedSessionClock({ nowMs }, Random(SEED))
     private val store = mockk<TrailerFeedProfileDataStore> {
         coEvery { update(any()) } coAnswers {
             stored = firstArg<(FeedProfile) -> FeedProfile>()(stored)
         }
-    }
-    private val tierResolver = mockk<FeedTierResolver> {
-        coEvery { resolve(any()) } answers {
-            FeedTierResolver.planFor(firstArg(), false, false, MoreLikeThisSourcePreference.TRAKT)
-        }
-    }
-    private val seedProvider = object : FeedSeedProvider {
-        override suspend fun seeds(): List<FeedSeed> = seeds
-    }
-    private val aliasResolver = object : FeedAliasResolver {
-        override suspend fun resolve(candidates: List<FeedCandidate>): List<FeedCandidate> = candidates
     }
     private val repository = mockk<WatchProgressRepository> {
         every { allProgress } returns progress
@@ -183,12 +257,16 @@ class FeedSessionHarness(
     }
 
     val session = DefaultFeedSession(
-        pools = Provider { FeedSessionPool(seedProvider, tierResolver, FeedCandidateMixer(sources), aliasResolver, clock) },
+        pools = Provider { feedTestPool(sources, clock, seeds, stages) },
         learnings = Provider { FeedSessionLearning(store, clock) },
         resolver = resolver,
         watchSnapshots = FeedWatchSnapshots(repository, settingsStore),
         limits = limits,
-        clock = clock
+        clock = clock,
+        followUps = Provider { RecordingFeedFollowUpEngine(followUp).also { engines += it } },
+        snapshots = snapshots,
+        activeProfileId = { profileId },
+        ownScope = scope
     )
 
     private companion object {
