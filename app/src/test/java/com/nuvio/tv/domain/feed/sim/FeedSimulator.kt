@@ -16,6 +16,7 @@ import com.nuvio.tv.domain.feed.rank.FeedQueuePlanner
 import com.nuvio.tv.domain.feed.rank.FeedRankContext
 import com.nuvio.tv.domain.feed.rank.FeedScoredCandidate
 import com.nuvio.tv.domain.feed.rank.FeedScorer
+import com.nuvio.tv.domain.feed.rank.FeedSessionSignals
 import com.nuvio.tv.domain.feed.rank.FeedTastePrior
 import com.nuvio.tv.domain.feed.rank.FeedWeights
 import kotlin.random.Random
@@ -71,6 +72,14 @@ class FeedSimulator(
     /** Every trailer played so far, in order. */
     val played: List<FeedCandidate>
         get() = playedTitles
+
+    /** The planned queue ahead, pinned head first (read-only, for bar tests). */
+    val upcoming: List<FeedCandidate>
+        get() = queue.map { it.candidate }
+
+    /** The follow-up signals the next rebuild would see (boost in force, demotions). */
+    val followUpSignals: FeedSessionSignals
+        get() = followUp.signals(visitStartMs)
 
     /** Indexes into [played] of the trailers that got "Not interested". */
     val notInterestedAt: List<Int>
