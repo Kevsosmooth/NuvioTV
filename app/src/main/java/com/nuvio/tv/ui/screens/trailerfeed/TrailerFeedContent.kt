@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -83,6 +84,7 @@ fun TrailerFeedContent(
                 state.item != null -> {
                     FeedItemStage(state = state, grabber = grabber, onIntent = onIntent)
                     FeedChrome(state = state)
+                    FeedCastOverlay(state = state)
                 }
                 state.phase == FeedPhase.EMPTY -> FeedEmptyMessage()
                 else -> FeedLoadingSpinner()
@@ -126,6 +128,22 @@ private fun BoxScope.FeedChrome(state: TrailerFeedUiState) {
     }
     FeedPlayIconBadge(icon = state.playIcon, modifier = Modifier.align(Alignment.Center))
     FeedProgressBar(progress = state.progress, modifier = Modifier.align(Alignment.BottomCenter))
+}
+
+/** The cast panel over the still-playing trailer while in cast mode; no fade, so focus never lingers in a closing panel. */
+@Composable
+private fun BoxScope.FeedCastOverlay(state: TrailerFeedUiState) {
+    val meta = state.item?.meta ?: return
+    val cast = remember(meta) { feedCastOf(meta) }
+    if (state.mode != FeedMode.CAST || !cast.hasPeople) return
+    val edge = NuvioTheme.spacing.xxxl
+    FeedCastPanel(
+        cast = cast,
+        modifier = Modifier
+            .align(Alignment.BottomStart)
+            .padding(start = edge, end = edge, bottom = edge)
+            .fillMaxWidth()
+    )
 }
 
 private class LastValue<T : Any> {
