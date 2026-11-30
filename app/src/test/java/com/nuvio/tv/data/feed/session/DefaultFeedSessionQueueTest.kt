@@ -27,7 +27,7 @@ class DefaultFeedSessionQueueTest {
 
     @Test
     fun `the first item appears only after its trailer resolved`() = runTest {
-        val harness = FeedSessionHarness(catalogSource(feedTestCatalog("c", 30)))
+        val harness = FeedSessionHarness(backgroundScope, catalogSource(feedTestCatalog("c", 30)))
         val gate = CompletableDeferred<Unit>()
         harness.resolver.gate = gate
         opened(harness)
@@ -50,7 +50,7 @@ class DefaultFeedSessionQueueTest {
         val catalog = feedTestCatalog("c", 30)
         val unresolvable = catalog.take(10).flatMapTo(HashSet()) { it.ids }
         val harness = opened(
-            FeedSessionHarness(catalogSource(catalog), resolver = FakeFeedItemResolver(unresolvable))
+            FeedSessionHarness(backgroundScope, catalogSource(catalog), resolver = FakeFeedItemResolver(unresolvable))
         )
 
         val state = harness.session.state.value
@@ -62,7 +62,7 @@ class DefaultFeedSessionQueueTest {
     @Test
     fun `three titles stay resolved ahead with at most two lookups in flight`() = runTest {
         val resolver = FakeFeedItemResolver(delayMs = 500L)
-        val harness = opened(FeedSessionHarness(catalogSource(feedTestCatalog("c", 30)), resolver = resolver))
+        val harness = opened(FeedSessionHarness(backgroundScope, catalogSource(feedTestCatalog("c", 30)), resolver = resolver))
 
         assertTrue(harness.session.state.value.ahead() >= 3)
         repeat(8) {
@@ -76,7 +76,7 @@ class DefaultFeedSessionQueueTest {
 
     @Test
     fun `previous at the first title does not wrap`() = runTest {
-        val harness = opened(FeedSessionHarness(catalogSource(feedTestCatalog("c", 30))))
+        val harness = opened(FeedSessionHarness(backgroundScope, catalogSource(feedTestCatalog("c", 30))))
 
         assertEquals(FeedMoveResult.AT_FIRST, harness.session.previous(sample))
         assertEquals(0, harness.session.state.value.index)
@@ -89,7 +89,7 @@ class DefaultFeedSessionQueueTest {
     @Test
     fun `next waits while the next lookup runs and stops at the last title`() = runTest {
         val gate = CompletableDeferred<Unit>()
-        val harness = FeedSessionHarness(catalogSource(feedTestCatalog("c", 3)))
+        val harness = FeedSessionHarness(backgroundScope, catalogSource(feedTestCatalog("c", 3)))
         opened(harness)
         val last = harness.session.state.value.items.lastIndex
         repeat(last) { harness.session.next(sample) }
@@ -100,7 +100,7 @@ class DefaultFeedSessionQueueTest {
         assertEquals(FeedMoveResult.AT_LAST, harness.session.next(sample))
         assertEquals(last, harness.session.state.value.index)
 
-        val slow = FeedSessionHarness(catalogSource(feedTestCatalog("s", 30)))
+        val slow = FeedSessionHarness(backgroundScope, catalogSource(feedTestCatalog("s", 30)))
         slow.resolver.gate = gate
         slow.session.open(backgroundScope)
         settle()
@@ -112,7 +112,7 @@ class DefaultFeedSessionQueueTest {
 
     @Test
     fun `the next page is mixed near the end of the plan`() = runTest {
-        val harness = opened(FeedSessionHarness(catalogSource(feedTestCatalog("c", 90, GENRES))))
+        val harness = opened(FeedSessionHarness(backgroundScope, catalogSource(feedTestCatalog("c", 90, GENRES))))
 
         repeat(40) {
             harness.session.next(sample)
@@ -127,7 +127,7 @@ class DefaultFeedSessionQueueTest {
     @Test
     fun `a dry pool plays every title once and then ends`() = runTest {
         val catalog = feedTestCatalog("c", 40, GENRES)
-        val harness = opened(FeedSessionHarness(catalogSource(catalog)))
+        val harness = opened(FeedSessionHarness(backgroundScope, catalogSource(catalog)))
 
         var moves = 0
         while (harness.session.next(sample) == FeedMoveResult.MOVED && moves < 100) {
@@ -146,7 +146,7 @@ class DefaultFeedSessionQueueTest {
 
     @Test
     fun `a feed with no titles is empty`() = runTest {
-        val harness = opened(FeedSessionHarness(catalogSource(emptyList())))
+        val harness = opened(FeedSessionHarness(backgroundScope, catalogSource(emptyList())))
 
         assertEquals(FeedPhase.EMPTY, harness.session.state.value.phase)
         assertEquals(FeedMoveResult.AT_LAST, harness.session.next(sample))
@@ -156,7 +156,7 @@ class DefaultFeedSessionQueueTest {
     @Test
     fun `close resets the state and ignores late results`() = runTest {
         val gate = CompletableDeferred<Unit>()
-        val harness = FeedSessionHarness(catalogSource(feedTestCatalog("c", 30)))
+        val harness = FeedSessionHarness(backgroundScope, catalogSource(feedTestCatalog("c", 30)))
         harness.resolver.gate = gate
         opened(harness)
 

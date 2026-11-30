@@ -24,7 +24,7 @@ data class FeedAssemblyContext(
 /**
  * Turns a ranked pool into queue slots, best score first under these rules (highest priority
  * first, each relaxed only when no remaining title satisfies it): no title from the last 60
- * slots, genre block, no third same main genre in a row, one main genre at most 40% of any 30 in
+ * slots, no [FeedScoredCandidate.lastResort] title, genre block, no third same main genre in a row, one main genre at most 40% of any 30 in
  * a row, [FeedCreatorRunRule], [FeedFollowUpRule], at most 2 in a row from one seed, and in ranked slots a main genre with w <= 0 at most
  * once in any 10 in a row. Slot kinds follow the absolute queue position (page of 30): explore slots (positions 4,
  * 11, 18, 25) take the main genre with -3.5 < w < 1 shown least on the page (then nearest 0, then
@@ -151,7 +151,9 @@ class FeedPageAssembler(feedWeights: FeedWeights = FeedWeights.DEFAULT) {
         val seedRun = recent.takeLast(weights.maxSameSeedRun)
         val runSeed = seedRun.map { it.seedName }.distinct().singleOrNull()
             ?.takeIf { seedRun.size == weights.maxSameSeedRun }
+        val lastResortIds = remaining.filter { it.lastResort }.flatMapTo(HashSet()) { it.candidate.ids }
         val noRepeatRule: (FeedCandidate) -> Boolean = { candidate -> !candidate.sharesAliasWith(recentIds) }
+        val lastResortRule: (FeedCandidate) -> Boolean = { candidate -> !candidate.sharesAliasWith(lastResortIds) }
         val blockRule: (FeedCandidate) -> Boolean = { candidate ->
             block == null || index >= block.slots || candidate.mainGenre != block.mainGenre
         }
@@ -172,6 +174,6 @@ class FeedPageAssembler(feedWeights: FeedWeights = FeedWeights.DEFAULT) {
         }
         val creatorRunRule = creatorRun.ruleFor(recent)
         val followUpRule = followUp.ruleFor(index, remaining, context)
-        return listOf(noRepeatRule, blockRule, genreRunRule, shareRule, creatorRunRule, followUpRule, seedRunRule, coverageRule)
+        return listOf(noRepeatRule, lastResortRule, blockRule, genreRunRule, shareRule, creatorRunRule, followUpRule, seedRunRule, coverageRule)
     }
 }

@@ -7,12 +7,14 @@ import com.nuvio.tv.data.feed.FeedTierResolver
 import com.nuvio.tv.domain.feed.rank.FeedAssemblyContext
 import com.nuvio.tv.domain.feed.rank.FeedCandidate
 import com.nuvio.tv.domain.feed.rank.FeedGenreBlock
+import com.nuvio.tv.domain.feed.rank.FeedPlanStages
 import com.nuvio.tv.domain.feed.rank.FeedProfile
 import com.nuvio.tv.domain.feed.rank.FeedQueuePlanner
 import com.nuvio.tv.domain.feed.rank.FeedRankContext
 import com.nuvio.tv.domain.feed.rank.FeedReasonTitle
 import com.nuvio.tv.domain.feed.rank.FeedScoredCandidate
 import com.nuvio.tv.domain.feed.rank.FeedScorer
+import com.nuvio.tv.domain.feed.rank.FeedSessionSignals
 import com.nuvio.tv.domain.feed.rank.FeedTastePrior
 import com.nuvio.tv.domain.feed.rank.FeedWeights
 import com.nuvio.tv.domain.feed.rank.dedupeByAlias
@@ -31,16 +33,27 @@ import javax.inject.Inject
 /**
  * The candidate pool of one feed session and its planning: open (seeds, tier plan, taste prior),
  * paging (mix, rank, alias-resolve the top, re-filter) and the plan ahead (re-rank the whole pool,
- * assemble with the pinned head). [fetchPage] does the network work and changes nothing; the
- * session merges its result with [merge] under its queue lock, which also guards every other call.
+ * assemble with the pinned head). [fetchPage] and [fetchOffer] do the network work and change
+ * nothing; the session adds their results with [merge] and [offer] under its queue lock, which also
+ * guards every other call.
  */
-class FeedSessionPool @Inject constructor(
+class FeedSessionPool internal constructor(
     private val seedProvider: FeedSeedProvider,
     private val tierResolver: FeedTierResolver,
     private val mixer: FeedCandidateMixer,
     private val aliasResolver: FeedAliasResolver,
-    clock: FeedSessionClock
+    clock: FeedSessionClock,
+    private val stages: FeedPlanStages
 ) {
+    @Inject
+    constructor(
+        seedProvider: FeedSeedProvider,
+        tierResolver: FeedTierResolver,
+        mixer: FeedCandidateMixer,
+        aliasResolver: FeedAliasResolver,
+        clock: FeedSessionClock
+    ) : this(seedProvider, tierResolver, mixer, aliasResolver, clock, FeedPlanStages(FeedWeights.DEFAULT, clock.now))
+
     private val weights = FeedWeights.DEFAULT
     private val scorer = FeedScorer(weights, clock.now, clock.random)
     private val tastePrior = FeedTastePrior(weights, clock.now)
@@ -55,6 +68,14 @@ class FeedSessionPool @Inject constructor(
     /** True once a page added no new title: every source is used up for this session. */
     var dry: Boolean = false
         private set
+
+    /** True when the last [plan] found too few unseen titles; the session may page to catch up. */
+    var freshShort: Boolean = false
+        private set
+
+    /** Catch-up pages one session may fetch while [freshShort]. */
+    val maxCatchUpPages: Int
+        get() = weights.seen.maxCatchUpPages
 
     /** Titles for the reason line, most recent seed first. */
     var reasonTitles: List<FeedReasonTitle> = emptyList()
@@ -83,6 +104,7 @@ class FeedSessionPool @Inject constructor(
         candidates = emptyList()
         pageIndex = 0
         dry = false
+        freshShort = false
     }
 
     /** The next page's inputs; read under the queue lock, then passed to [fetchPage]. */
@@ -101,18 +123,19 @@ class FeedSessionPool @Inject constructor(
         )
 
     /**
-     * One page: mix, rank, alias-resolve the top [ALIAS_RESOLVE_TOP], then dedupe and drop hidden,
-     * queued and watched titles again, since the wider aliases can reveal more matches.
+     * One page: mix and rank, then alias-resolve, dedupe and re-filter it ([screened]).
      */
     suspend fun fetchPage(request: FeedMixRequest, profile: FeedProfile): List<FeedCandidate> {
         val plan = tierPlan ?: return emptyList()
         val mixed = mixer.mix(plan, request)
         val effective = tastePrior.effectiveWeights(prior, profile)
         val ranked = scorer.rank(mixed, FeedRankContext(profile, effective, request.watchStates)).map { it.candidate }
-        val widened = resolveAliases(ranked.take(ALIAS_RESOLVE_TOP)) + ranked.drop(ALIAS_RESOLVE_TOP)
-        val allowed = widened.dedupeByAlias().withoutAliases(request.queuedIds + request.hiddenIds)
-        return FeedWatchedFilter.apply(allowed, request.watchStates, request.watchedMode)
+        return screened(ranked, request)
     }
+
+    /** Titles found outside paging (follow-ups), screened like a page: [request] says what is queued, hidden and watched. */
+    suspend fun fetchOffer(extra: List<FeedCandidate>, request: FeedMixRequest): List<FeedCandidate> =
+        screened(extra, request)
 
     /** Adds a fetched page to the pool; a page with nothing new marks the pool [dry]. */
     fun merge(page: List<FeedCandidate>) {
@@ -123,9 +146,19 @@ class FeedSessionPool @Inject constructor(
         pageIndex++
     }
 
+    /** Adds fetched offers ([fetchOffer]); unlike [merge] it is no page, so it never marks the pool [dry]. */
+    fun offer(titles: List<FeedCandidate>) {
+        val known = aliasesOf(candidates)
+        candidates = (candidates + titles.filterNot { it.sharesAliasWith(known) }).dedupeByAlias()
+    }
+
+    /** Every title in the pool, in the order it was added. */
+    fun candidates(): List<FeedCandidate> = candidates
+
     /**
      * The plan after the [pinned] head: the whole pool minus [excludedIds], hidden and watched
-     * titles, re-ranked for [profile], then assembled after [played] and [pinned] with [block].
+     * titles, re-ranked for [profile], passed through the plan stages with [signals], then assembled
+     * after [played] and [pinned] with [block] and the follow-up boost.
      */
     fun plan(
         profile: FeedProfile,
@@ -133,7 +166,8 @@ class FeedSessionPool @Inject constructor(
         played: List<FeedCandidate>,
         pinned: List<FeedCandidate>,
         block: FeedGenreBlock?,
-        excludedIds: Set<String>
+        excludedIds: Set<String>,
+        signals: FeedSessionSignals
     ): List<FeedScoredCandidate> {
         val available = FeedWatchedFilter.apply(
             candidates.withoutAliases(excludedIds + profile.hiddenIds),
@@ -142,13 +176,31 @@ class FeedSessionPool @Inject constructor(
         )
         val effective = tastePrior.effectiveWeights(prior, profile)
         val ranked = scorer.rank(available, FeedRankContext(profile, effective, watch.states))
-        val context = FeedAssemblyContext(effective, profile.eventCount, profile.hiddenIds, block = block)
+        val staged = stages.apply(ranked, profile, signals, wanted = weights.assembly.pageSize)
+        freshShort = staged.freshShort
+        val context = FeedAssemblyContext(
+            effective,
+            profile.eventCount,
+            profile.hiddenIds,
+            block = block,
+            followUp = signals.followUp
+        )
         val pinnedScored = pinned.map { FeedScoredCandidate(it, PINNED_SCORE) }
-        return planner.rebuild(ranked, played, pinnedScored, context).drop(pinned.size)
+        return planner.rebuild(staged.ranked, played, pinnedScored, context).drop(pinned.size)
     }
 
     fun nextBlock(current: FeedGenreBlock?, notInterestedGenre: String?): FeedGenreBlock? =
         planner.nextBlock(current, notInterestedGenre)
+
+    /**
+     * Alias-resolves the top [ALIAS_RESOLVE_TOP] of [ranked], then dedupes and drops hidden, queued
+     * and watched titles again, since the wider aliases can reveal more matches.
+     */
+    private suspend fun screened(ranked: List<FeedCandidate>, request: FeedMixRequest): List<FeedCandidate> {
+        val widened = resolveAliases(ranked.take(ALIAS_RESOLVE_TOP)) + ranked.drop(ALIAS_RESOLVE_TOP)
+        val allowed = widened.dedupeByAlias().withoutAliases(request.queuedIds + request.hiddenIds)
+        return FeedWatchedFilter.apply(allowed, request.watchStates, request.watchedMode)
+    }
 
     private suspend fun resolveAliases(top: List<FeedCandidate>): List<FeedCandidate> = try {
         aliasResolver.resolve(top)

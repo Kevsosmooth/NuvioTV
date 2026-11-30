@@ -5,6 +5,9 @@ import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.nuvio.tv.domain.feed.rank.FeedProfile
+import com.nuvio.tv.domain.feed.rank.FeedSeenEntry
+import com.nuvio.tv.domain.feed.rank.FeedSeenOutcome
+import kotlin.math.abs
 
 /**
  * Encodes a [FeedProfile] to one JSON string and back.
@@ -17,10 +20,15 @@ import com.nuvio.tv.domain.feed.rank.FeedProfile
  * - `hiddenIds` keeps the last [MAX_HIDDEN] ids in the set's iteration order. A Kotlin set built
  *   with `+` or `setOf` iterates in insertion order, so that is the most recently hidden ids.
  *   Decoding rebuilds an insertion-ordered set, so the order survives a round trip.
+ * - `seenLog` keeps the [MAX_SEEN_LOG] aliases with the newest entries, each stored compactly as
+ *   `[atMs, outcome letter]`.
+ * - `affinity` keeps the [MAX_AFFINITY] keys with the largest magnitude.
  */
 object FeedProfileCodec {
     const val MAX_SEEN = 500
     const val MAX_HIDDEN = 2000
+    const val MAX_SEEN_LOG = 3000
+    const val MAX_AFFINITY = 300
 
     private const val LEARNED_GENRE_WEIGHTS = "learnedGenreWeights"
     private const val TYPE_AFFINITY = "typeAffinity"
@@ -31,6 +39,16 @@ object FeedProfileCodec {
     private const val LAST_DECAY_MS = "lastDecayMs"
     private const val HOME_FOCUS_DAY = "homeFocusDay"
     private const val HOME_FOCUS_GAINS = "homeFocusGains"
+    private const val SEEN_LOG = "seenLog"
+    private const val AFFINITY = "affinity"
+
+    private val OUTCOME_CODES = mapOf(
+        FeedSeenOutcome.SHOWN to "S",
+        FeedSeenOutcome.SKIPPED to "K",
+        FeedSeenOutcome.WATCHED to "W",
+        FeedSeenOutcome.FINISHED to "F"
+    )
+    private val OUTCOMES_BY_CODE = OUTCOME_CODES.entries.associate { (outcome, code) -> code to outcome }
 
     fun encode(profile: FeedProfile): String {
         val root = JsonObject()
@@ -43,6 +61,8 @@ object FeedProfileCodec {
         root.addProperty(LAST_DECAY_MS, profile.lastDecayMs)
         root.addProperty(HOME_FOCUS_DAY, profile.homeFocusDay)
         root.add(HOME_FOCUS_GAINS, doubleMap(profile.homeFocusGains))
+        root.add(SEEN_LOG, seenLogMap(profile.seenLog))
+        root.add(AFFINITY, affinityMap(profile.affinity))
         return root.toString()
     }
 
@@ -60,7 +80,9 @@ object FeedProfileCodec {
             seedGenres = readSeedGenres(obj[SEED_GENRES]),
             lastDecayMs = readNumber(obj[LAST_DECAY_MS]) { it.toLong() } ?: 0L,
             homeFocusDay = readNumber(obj[HOME_FOCUS_DAY]) { it.toLong() } ?: 0L,
-            homeFocusGains = readDoubleMap(obj[HOME_FOCUS_GAINS])
+            homeFocusGains = readDoubleMap(obj[HOME_FOCUS_GAINS]),
+            seenLog = readSeenLog(obj[SEEN_LOG]),
+            affinity = readDoubleMap(obj[AFFINITY])
         )
     }
 
@@ -78,6 +100,28 @@ object FeedProfileCodec {
             .forEach { out.addProperty(it.key, it.value) }
         return out
     }
+
+    private fun seenLogMap(values: Map<String, FeedSeenEntry>): JsonObject {
+        val out = JsonObject()
+        values.entries
+            .sortedByDescending { it.value.atMs }
+            .take(MAX_SEEN_LOG)
+            .forEach { (alias, entry) ->
+                val pair = JsonArray()
+                pair.add(entry.atMs)
+                pair.add(OUTCOME_CODES.getValue(entry.outcome))
+                out.add(alias, pair)
+            }
+        return out
+    }
+
+    private fun affinityMap(values: Map<String, Double>): JsonObject = doubleMap(
+        values.entries
+            .filter { it.value.isFinite() }
+            .sortedByDescending { abs(it.value) }
+            .take(MAX_AFFINITY)
+            .associate { it.key to it.value }
+    )
 
     private fun hiddenArray(values: Set<String>): JsonArray {
         val out = JsonArray()
@@ -120,6 +164,18 @@ object FeedProfileCodec {
         val out = LinkedHashMap<String, Long>()
         element.asJsonObject.entrySet().forEach { (key, value) ->
             readNumber(value) { it.toLong() }?.let { out[key] = it }
+        }
+        return out
+    }
+
+    private fun readSeenLog(element: JsonElement?): Map<String, FeedSeenEntry> {
+        if (element == null || !element.isJsonObject) return emptyMap()
+        val out = LinkedHashMap<String, FeedSeenEntry>()
+        element.asJsonObject.entrySet().forEach { (alias, value) ->
+            if (!value.isJsonArray || value.asJsonArray.size() != 2) return@forEach
+            val atMs = readNumber(value.asJsonArray[0]) { it.toLong() }
+            val outcome = readString(value.asJsonArray[1])?.let(OUTCOMES_BY_CODE::get)
+            if (atMs != null && outcome != null) out[alias] = FeedSeenEntry(atMs, outcome)
         }
         return out
     }

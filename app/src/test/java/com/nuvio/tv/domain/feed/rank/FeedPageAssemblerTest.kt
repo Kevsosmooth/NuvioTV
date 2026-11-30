@@ -134,4 +134,23 @@ class FeedPageAssemblerTest {
         assertTrue(page.take(5).none { it.candidate.mainGenre == "crime" })
         assertEquals("crime", page[5].candidate.mainGenre)
     }
+
+    @Test
+    fun `a last-resort title waits while any other title passes no-repeat, even one breaking variety rules`() {
+        val previous = listOf(feedCandidate("p1", genres = listOf("crime")), feedCandidate("p2", genres = listOf("crime")))
+        val crime = pool("crime", 2, 10.0)
+        val finished = pool("drama", 2, 100.0).map { it.copy(lastResort = true) }
+        val page = assembler.assemble(crime + finished, context(previous = previous))
+
+        assertEquals(listOf(false, false, true, true), page.map { it.lastResort })
+    }
+
+    @Test
+    fun `last-resort titles still fill the page when nothing else is left`() {
+        val finished = pool("drama", 3, 100.0).map { it.copy(lastResort = true) }
+        val page = assembler.assemble(finished, context())
+
+        assertEquals(3, page.size)
+        assertTrue(page.all { it.lastResort })
+    }
 }

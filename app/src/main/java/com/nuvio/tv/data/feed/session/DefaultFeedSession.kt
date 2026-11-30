@@ -1,10 +1,12 @@
 package com.nuvio.tv.data.feed.session
 
+import com.nuvio.tv.core.profile.ProfileManager
 import com.nuvio.tv.domain.feed.rank.FeedActionKind
 import com.nuvio.tv.domain.feed.session.FeedDeviceLimits
 import com.nuvio.tv.domain.feed.session.FeedMoveResult
 import com.nuvio.tv.domain.feed.session.FeedQueueState
 import com.nuvio.tv.domain.feed.session.FeedSession
+import com.nuvio.tv.domain.feed.session.FeedSnapshotStore
 import com.nuvio.tv.domain.feed.session.FeedWatchSample
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -14,55 +16,90 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.updateAndGet
+import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
 import javax.inject.Provider
 import javax.inject.Singleton
 
 /**
- * The feed session lifecycle. Each [open] starts a fresh [FeedSessionQueue] (own pool, learning and
- * lookups) in a child of the caller's scope; [close] cancels it. A closed session's late writes are
- * ignored, because every write checks the generation it was opened with. [prewarm] opens one in
- * the background so the next [open] within [WARM_MAX_AGE_MS] adopts it with titles already resolved.
+ * The feed session lifecycle. Every queue ([FeedSessionQueue]: own pool, learning, follow-ups and
+ * lookups) runs in the session's own scope, so it outlives the screen; [close] cancels it. A closed
+ * queue's late writes are ignored, because every write checks the generation it was opened with.
+ *
+ * One ladder serves [open] and [prewarm]: a queue nobody uses is adopted while its [FeedQueueLease]
+ * allows it (same profile; held under [FEED_HOLD_MAX_AGE_MS], warm under [FEED_WARM_MAX_AGE_MS]),
+ * else a new queue starts, which restores the saved place when there is a young one
+ * ([FeedQueueRestore]). [hold] keeps the queue and its place for [FEED_HOLD_MAX_AGE_MS], then
+ * closes it and clears the saved place.
  */
 @Singleton
-class DefaultFeedSession @Inject constructor(
+class DefaultFeedSession internal constructor(
     private val pools: Provider<FeedSessionPool>,
     private val learnings: Provider<FeedSessionLearning>,
     private val resolver: FeedItemResolver,
     private val watchSnapshots: FeedWatchSnapshots,
     private val limits: FeedDeviceLimits,
-    private val clock: FeedSessionClock
+    private val clock: FeedSessionClock,
+    private val followUps: Provider<FeedFollowUpEngine>,
+    snapshots: FeedSnapshotStore,
+    private val activeProfileId: () -> Int,
+    private val ownScope: CoroutineScope
 ) : FeedSession {
+    @Inject
+    constructor(
+        pools: Provider<FeedSessionPool>,
+        learnings: Provider<FeedSessionLearning>,
+        resolver: FeedItemResolver,
+        watchSnapshots: FeedWatchSnapshots,
+        limits: FeedDeviceLimits,
+        clock: FeedSessionClock,
+        followUps: Provider<FeedFollowUpEngine>,
+        snapshots: FeedSnapshotStore,
+        profiles: ProfileManager
+    ) : this(
+        pools, learnings, resolver, watchSnapshots, limits, clock, followUps, snapshots,
+        activeProfileId = { profiles.activeProfileId.value },
+        ownScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    )
+
     private val mutableState = MutableStateFlow(FeedQueueState())
     override val state: StateFlow<FeedQueueState> = mutableState.asStateFlow()
 
     private val generation = AtomicInteger()
+    private val restore = FeedQueueRestore(snapshots, clock.now)
     private var job: Job? = null
     private var queue: FeedSessionQueue? = null
-    private val warmScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate) }
-    private var warm = false
-    private var warmedAtMs = 0L
+    private var lease: FeedQueueLease? = null
+    private var expiry: Job? = null
 
+    /** Adopts the live queue when its lease allows it, else starts a new one; the screen's scope is not needed. */
     override fun open(scope: CoroutineScope) {
-        if (warm && queue != null && clock.now() - warmedAtMs < WARM_MAX_AGE_MS) {
-            warm = false
+        val live = queue
+        if (live == null || !adoptable(live)) {
+            start(FeedQueueTenure.IN_USE)
             return
         }
-        start(scope)
+        expiry?.cancel()
+        expiry = null
+        lease = FeedQueueLease(FeedQueueTenure.IN_USE, clock.now(), activeProfileId())
+        live.activate()
     }
 
     override fun prewarm() {
-        if (queue != null && !warm) return
-        start(warmScope)
-        warm = true
-        warmedAtMs = clock.now()
+        val live = queue
+        if (live != null && (lease?.tenure == FeedQueueTenure.IN_USE || adoptable(live))) return
+        start(FeedQueueTenure.WARM)
     }
 
-    private fun start(scope: CoroutineScope) {
+    private fun adoptable(live: FeedSessionQueue): Boolean =
+        job?.isActive == true &&
+            lease?.adoptable(activeProfileId(), clock.now(), live.restoredSavedAtMs) == true
+
+    private fun start(tenure: FeedQueueTenure) {
         close()
-        val sessionJob = SupervisorJob(scope.coroutineContext[Job])
-        val sessionScope = CoroutineScope(scope.coroutineContext + sessionJob)
+        val sessionJob = SupervisorJob(ownScope.coroutineContext[Job])
+        val sessionScope = CoroutineScope(ownScope.coroutineContext + sessionJob)
         val opened = FeedSessionQueue(
             pool = pools.get(),
             learning = learnings.get(),
@@ -71,15 +108,21 @@ class DefaultFeedSession @Inject constructor(
             preloadAhead = limits.preloadAhead,
             now = clock.now,
             scope = sessionScope,
-            cell = cellFor(generation.get())
+            cell = cellFor(generation.get()),
+            engine = followUps.get(),
+            restore = restore
         )
         job = sessionJob
         queue = opened
+        lease = FeedQueueLease(tenure, clock.now(), activeProfileId())
+        if (tenure == FeedQueueTenure.IN_USE) opened.activate()
         opened.start()
     }
 
     override fun close() {
-        warm = false
+        expiry?.cancel()
+        expiry = null
+        lease = null
         generation.incrementAndGet()
         job?.cancel()
         queue?.cancel()
@@ -88,13 +131,26 @@ class DefaultFeedSession @Inject constructor(
         mutableState.value = FeedQueueState()
     }
 
-    /** Closes the session for now; the place is not kept yet. */
+    /** Keeps the queue in use and its place ([positionMs] in); closes it once the hold expires. */
     override fun hold(positionMs: Long) {
-        close()
+        val live = queue ?: return
+        val held = lease?.takeIf { it.tenure == FeedQueueTenure.IN_USE } ?: return
+        live.hold(positionMs)
+        val heldAtMs = clock.now()
+        lease = held.copy(tenure = FeedQueueTenure.HELD, sinceMs = heldAtMs)
+        expiry?.cancel()
+        expiry = ownScope.launch {
+            awaitFeedHoldExpiry(heldAtMs, clock.now)
+            if (lease?.tenure != FeedQueueTenure.HELD) return@launch
+            expiry = null
+            close()
+            if (activeProfileId() == held.profileId) restore.clear()
+        }
     }
 
-    /** Nothing is saved yet. */
-    override fun checkpoint(positionMs: Long) = Unit
+    override fun checkpoint(positionMs: Long) {
+        if (lease?.tenure == FeedQueueTenure.IN_USE) queue?.checkpoint(positionMs)
+    }
 
     override fun next(sample: FeedWatchSample): FeedMoveResult =
         queue?.next(sample) ?: FeedMoveResult.WAITING
@@ -118,9 +174,5 @@ class DefaultFeedSession @Inject constructor(
             mutableState.updateAndGet { current ->
                 if (generation.get() == openedGeneration) transform(current) else current
             }
-    }
-
-    private companion object {
-        const val WARM_MAX_AGE_MS = 2 * 60 * 60 * 1_000L
     }
 }

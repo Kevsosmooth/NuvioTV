@@ -6,6 +6,7 @@ import com.nuvio.tv.core.tracking.TrackingMembershipRemovalConfirmation
 import com.nuvio.tv.core.tracking.TrackingProviderId
 import com.nuvio.tv.data.local.TrailerFeedSettings
 import com.nuvio.tv.domain.feed.rank.FeedActionKind
+import com.nuvio.tv.domain.feed.session.FeedResumePoint
 import com.nuvio.tv.domain.feed.session.FeedWatchSample
 import com.nuvio.tv.domain.model.LibraryEntryInput
 import io.mockk.coVerify
@@ -21,7 +22,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 
-/** Enter / park / leave, the Detail trip, and the buttons-row actions. */
+/** Enter / park / leave (hold, checkpoint, resume), the Detail trip, and the buttons-row actions. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class TrailerFeedViewModelLifecycleTest {
     @get:Rule
@@ -104,13 +105,17 @@ class TrailerFeedViewModelLifecycleTest {
     }
 
     @Test
-    fun leavingWithoutATripClosesTheSessionAndReleasesThePlayer() = runTest {
+    fun leavingWithoutATripHoldsAtThePlayedPositionAndReleasesThePlayer() = runTest {
         val viewModel = harness.start(this)
+        playback.progress(positionMs = 7_000L, durationMs = 30_000L)
+        runCurrent()
 
         viewModel.onScreenDisposed()
         runCurrent()
 
-        assertEquals(1, session.closes)
+        assertEquals(listOf(7_000L), session.holds)
+        assertEquals(0, session.closes)
+        assertEquals(0, session.prewarms)
         assertEquals(1, playback.releases)
         assertEquals(TrailerFeedUiState(), viewModel.uiState.value)
 
@@ -120,14 +125,90 @@ class TrailerFeedViewModelLifecycleTest {
     }
 
     @Test
-    fun leavingPrewarmsTheNextFeed() = runTest {
+    fun leaveIsIdempotentAndNeverClosesOrPrewarms() = runTest {
         val viewModel = harness.start(this)
+
+        viewModel.leave()
+        viewModel.leave()
+
+        assertEquals(listOf(0L), session.holds)
+        assertEquals(0, session.closes)
         assertEquals(0, session.prewarms)
+    }
+
+    @Test
+    fun leavingWhileParkedHoldsAtTheParkedPosition() = runTest {
+        val viewModel = harness.start(this)
+        playback.progress(positionMs = 9_000L, durationMs = 30_000L)
+        runCurrent()
+        viewModel.onIntent(TrailerFeedIntent.Details)
+        viewModel.onScreenDisposed()
 
         viewModel.leave()
-        viewModel.leave()
 
-        assertEquals(1, session.prewarms)
+        assertEquals(1, playback.parks)
+        assertEquals(listOf(9_000L), session.holds)
+        assertEquals(1, playback.releases)
+    }
+
+    @Test
+    fun parkCheckpointsTheParkedPosition() = runTest {
+        val viewModel = harness.start(this)
+        playback.progress(positionMs = 4_000L, durationMs = 30_000L)
+        runCurrent()
+
+        viewModel.park()
+        viewModel.park()
+
+        assertEquals(listOf(4_000L), session.checkpoints)
+        assertTrue(session.holds.isEmpty())
+    }
+
+    @Test
+    fun aHeldQueueIsIgnoredWhileClosed() = runTest {
+        val viewModel = harness.start(this)
+        viewModel.leave()
+        val showsAtLeave = playback.shows.size
+
+        session.load(feedItems(4), index = 1, resume = FeedResumePoint(key = "tt1", positionMs = 3_000L))
+        runCurrent()
+
+        assertEquals(TrailerFeedUiState(), viewModel.uiState.value)
+        assertEquals(showsAtLeave, playback.shows.size)
+    }
+
+    @Test
+    fun enteringAHeldQueueResumesAtItsSavedPositionExactlyOnce() = runTest {
+        val viewModel = harness.create()
+        runCurrent()
+        session.load(feedItems(2), index = 1, resume = FeedResumePoint(key = "tt1", positionMs = 21_000L))
+        runCurrent()
+
+        viewModel.enter()
+        runCurrent()
+        assertEquals("tt1", viewModel.uiState.value.item?.key)
+        assertEquals("tt1" to 21_000L, playback.shows.single().let { it.first.current.key to it.second })
+
+        // More titles arrive (a new window on the same title), then the viewer moves on.
+        session.load(feedItems(4), index = 1, resume = FeedResumePoint(key = "tt1", positionMs = 21_000L))
+        runCurrent()
+        viewModel.onIntent(TrailerFeedIntent.Next)
+        runCurrent()
+
+        assertEquals(listOf(21_000L, 0L, 0L), playback.shows.map { it.second })
+    }
+
+    @Test
+    fun aResumePointForAnotherTitleStartsAtZero() = runTest {
+        val viewModel = harness.create()
+        runCurrent()
+        session.load(feedItems(3), resume = FeedResumePoint(key = "tt2", positionMs = 8_000L))
+        runCurrent()
+
+        viewModel.enter()
+        runCurrent()
+
+        assertEquals("tt0" to 0L, playback.shows.single().let { it.first.current.key to it.second })
     }
 
     @Test
