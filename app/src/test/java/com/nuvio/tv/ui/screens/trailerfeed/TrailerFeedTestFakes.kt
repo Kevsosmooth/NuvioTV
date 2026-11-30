@@ -12,6 +12,7 @@ import com.nuvio.tv.domain.feed.session.FeedItem
 import com.nuvio.tv.domain.feed.session.FeedMoveResult
 import com.nuvio.tv.domain.feed.session.FeedPhase
 import com.nuvio.tv.domain.feed.session.FeedQueueState
+import com.nuvio.tv.domain.feed.session.FeedResumePoint
 import com.nuvio.tv.domain.feed.session.FeedSession
 import com.nuvio.tv.domain.feed.session.FeedWatchSample
 import kotlinx.coroutines.CoroutineScope
@@ -39,8 +40,8 @@ class FakeFeedSession : FeedSession {
     val holds = mutableListOf<Long>()
     val checkpoints = mutableListOf<Long>()
 
-    fun load(items: List<FeedItem>, index: Int = 0) {
-        queue.value = FeedQueueState(phase = FeedPhase.READY, items = items, index = index)
+    fun load(items: List<FeedItem>, index: Int = 0, resume: FeedResumePoint? = null) {
+        queue.value = FeedQueueState(phase = FeedPhase.READY, items = items, index = index, resume = resume)
     }
 
     override fun open(scope: CoroutineScope) {
