@@ -72,6 +72,7 @@ class FeedScorer(
         FeedSourceKind.RELATED_TMDB,
         FeedSourceKind.RELATED_TRAKT,
         FeedSourceKind.RELATED_SIMKL -> weights.sourceRelatedPerStrength * candidate.seedStrength
+        FeedSourceKind.TMDB_TRENDING -> weights.sourceTrending
         FeedSourceKind.TMDB_DISCOVER_GENRE -> weights.sourceDiscoverGenre
         FeedSourceKind.TMDB_DISCOVER -> weights.sourceDiscover
         FeedSourceKind.ADDON_CATALOG -> weights.sourceCatalog

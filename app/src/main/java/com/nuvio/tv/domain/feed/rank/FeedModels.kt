@@ -9,6 +9,7 @@ enum class FeedSourceKind(val priority: Int) {
     RELATED_TMDB(5),
     RELATED_TRAKT(5),
     RELATED_SIMKL(5),
+    TMDB_TRENDING(4),
     TMDB_DISCOVER_GENRE(3),
     TMDB_DISCOVER(2),
     ADDON_CATALOG(1);
@@ -24,7 +25,9 @@ enum class FeedSourceKind(val priority: Int) {
  * match on any overlap. [genres] are already normalised by [FeedGenreNormalizer], main genre first.
  * [genresInherited] marks related items that carry their seed's genres instead of their own, which
  * the scorer and learner count at half strength. [sourceRank] is 0-based inside a list of
- * [sourceSize] items.
+ * [sourceSize] items. [voteCount], [directors], [cast] and [franchise] (a [FeedFranchise] key) are
+ * known facts about the title, when a source has them; [followUpOf] names the trailer a follow-up
+ * fetch found this title for.
  */
 data class FeedCandidate(
     val ids: Set<String>,
@@ -39,7 +42,12 @@ data class FeedCandidate(
     val seedName: String?,
     val seedStrength: Double,
     val hasTrailerIds: Boolean,
-    val genresInherited: Boolean = false
+    val genresInherited: Boolean = false,
+    val voteCount: Int? = null,
+    val directors: List<String> = emptyList(),
+    val cast: List<String> = emptyList(),
+    val franchise: String? = null,
+    val followUpOf: String? = null
 ) {
     val mainGenre: String?
         get() = genres.firstOrNull()
@@ -49,8 +57,15 @@ enum class FeedWatchState { NONE, IN_PROGRESS, FINISHED }
 
 enum class FeedActionKind { WATCH_NOW, MY_LIST, DETAILS, NOT_INTERESTED }
 
-/** A learning signal. Genres on [HomeFocus] may be raw; the learner normalises them. */
+/**
+ * A learning signal. Genres on [HomeFocus] may be raw; the learner normalises them. [TrailerShown]
+ * fires the moment a trailer becomes current.
+ */
 sealed interface FeedEvent {
+    data class TrailerShown(
+        val candidate: FeedCandidate
+    ) : FeedEvent
+
     data class TrailerLeft(
         val candidate: FeedCandidate,
         val watchedFraction: Double,
@@ -68,6 +83,15 @@ sealed interface FeedEvent {
     ) : FeedEvent
 }
 
+/** How a title's last showing ended, for the seen ledger. */
+enum class FeedSeenOutcome { SHOWN, SKIPPED, WATCHED, FINISHED }
+
+/** One seen-ledger entry: when the title was last shown ([atMs], epoch ms) and how that ended. */
+data class FeedSeenEntry(
+    val atMs: Long,
+    val outcome: FeedSeenOutcome
+)
+
 /**
  * On-device taste profile, one per app profile. Immutable: every change is a copy. Only plain
  * maps, sets and primitives so the store can encode it without custom adapters.
@@ -81,6 +105,8 @@ sealed interface FeedEvent {
  * - [lastDecayMs]: epoch ms of the last decay pass, 0 before the first feed open.
  * - [homeFocusDay] / [homeFocusGains]: UTC epoch day and per-genre gain from home focus that day,
  *   used for the daily cap.
+ * - [seenLog]: lowercase alias -> its seen-ledger entry, applied at plan time across visits.
+ * - [affinity]: decayed person / franchise key (`p:`, `d:`, `f:`) -> learned affinity.
  */
 data class FeedProfile(
     val learnedGenreWeights: Map<String, Double> = emptyMap(),
@@ -91,7 +117,9 @@ data class FeedProfile(
     val seedGenres: Map<String, List<String>> = emptyMap(),
     val lastDecayMs: Long = 0L,
     val homeFocusDay: Long = 0L,
-    val homeFocusGains: Map<String, Double> = emptyMap()
+    val homeFocusGains: Map<String, Double> = emptyMap(),
+    val seenLog: Map<String, FeedSeenEntry> = emptyMap(),
+    val affinity: Map<String, Double> = emptyMap()
 )
 
 enum class FeedSlotKind { RANKED, EXPLORE, PROBE }

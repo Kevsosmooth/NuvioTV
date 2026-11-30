@@ -7,7 +7,10 @@ package com.nuvio.tv.domain.feed.rank
 data class FeedWeights(
     val scoring: FeedScoringWeights = FeedScoringWeights(),
     val learning: FeedLearningWeights = FeedLearningWeights(),
-    val assembly: FeedAssemblyWeights = FeedAssemblyWeights()
+    val assembly: FeedAssemblyWeights = FeedAssemblyWeights(),
+    val seen: FeedSeenWeights = FeedSeenWeights(),
+    val followUp: FeedFollowUpWeights = FeedFollowUpWeights(),
+    val affinity: FeedAffinityWeights = FeedAffinityWeights()
 ) {
     companion object {
         val DEFAULT = FeedWeights()
@@ -33,6 +36,7 @@ data class FeedScoringWeights(
     val sourceRelatedPerStrength: Double = 3.0,
     val sourceDiscoverGenre: Double = 1.5,
     val sourceDiscover: Double = 0.0,
+    val sourceTrending: Double = 0.0,
     val sourceCatalog: Double = 0.0,
     val freshThisYear: Double = 1.5,
     val freshLastYear: Double = 0.75,

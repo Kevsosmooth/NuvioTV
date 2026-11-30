@@ -88,6 +88,14 @@ class DefaultFeedSession @Inject constructor(
         mutableState.value = FeedQueueState()
     }
 
+    /** Closes the session for now; the place is not kept yet. */
+    override fun hold(positionMs: Long) {
+        close()
+    }
+
+    /** Nothing is saved yet. */
+    override fun checkpoint(positionMs: Long) = Unit
+
     override fun next(sample: FeedWatchSample): FeedMoveResult =
         queue?.next(sample) ?: FeedMoveResult.WAITING
 

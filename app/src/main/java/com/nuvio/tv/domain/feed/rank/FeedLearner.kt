@@ -6,7 +6,9 @@ import kotlin.math.abs
  * On-device learning, ported from docs/mockups/feed-rank.js: every feed event nudges the learned
  * genre weights (main genre x1.5, side genres x0.3; Not interested uses its own -5 / -1) and the
  * type affinity, at a faster rate for a new profile (x2 for events 1-10, x1.5 for 11-25). Home focus is a weak signal: it does not count as a feed
- * event, skips the cold-start rate and is capped per genre per UTC day. Returns a new profile.
+ * event, skips the cold-start rate and is capped per genre per UTC day. The seen ledger lives in
+ * [FeedSeenLearner] (a trailer shown or left) and person affinity in [FeedAffinityLearner], which
+ * sees every event last. Returns a new profile.
  */
 class FeedLearner(
     feedWeights: FeedWeights = FeedWeights.DEFAULT,
@@ -15,11 +17,17 @@ class FeedLearner(
     private val weights = feedWeights.learning
     private val inheritedGenreScale = feedWeights.scoring.inheritedGenreScale
     private val typeAffinityClamp = feedWeights.scoring.typeAffinityClamp
+    private val seenLearner = FeedSeenLearner(feedWeights, now)
+    private val affinityLearner = FeedAffinityLearner()
 
-    fun apply(profile: FeedProfile, event: FeedEvent): FeedProfile = when (event) {
-        is FeedEvent.TrailerLeft -> learnTrailer(profile, event)
-        is FeedEvent.Action -> learnAction(profile, event)
-        is FeedEvent.HomeFocus -> learnHomeFocus(profile, event)
+    fun apply(profile: FeedProfile, event: FeedEvent): FeedProfile {
+        val learned = when (event) {
+            is FeedEvent.TrailerShown -> seenLearner.shown(profile, event)
+            is FeedEvent.TrailerLeft -> learnTrailer(profile, event)
+            is FeedEvent.Action -> learnAction(profile, event)
+            is FeedEvent.HomeFocus -> learnHomeFocus(profile, event)
+        }
+        return affinityLearner.learn(learned, event)
     }
 
     /** Learned weights x 0.5^(days since last decay / 45); call on feed open. */
@@ -46,11 +54,8 @@ class FeedLearner(
         val raw = trailerDelta(event.watchedFraction, event.watchedMs)
         val sped = raw >= 0.0 || weights.speedUpSkips
         val delta = if (sped) raw * learningRate(profile.eventCount + 1) else raw
-        val nowMs = now()
-        return nudged(profile, event.candidate, delta * weights.mainGenreMultiplier, delta * weights.sideGenreMultiplier, delta).copy(
-            seenAtMs = profile.seenAtMs + event.candidate.ids.associateWith { nowMs },
-            eventCount = profile.eventCount + 1
-        )
+        val learned = nudged(profile, event.candidate, delta * weights.mainGenreMultiplier, delta * weights.sideGenreMultiplier, delta)
+        return seenLearner.left(learned, event).copy(eventCount = profile.eventCount + 1)
     }
 
     private fun trailerDelta(fraction: Double, watchedMs: Long): Double = when {
