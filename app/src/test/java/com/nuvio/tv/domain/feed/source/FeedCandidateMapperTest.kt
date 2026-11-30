@@ -40,6 +40,30 @@ class FeedCandidateMapperTest {
         trailerYtIds = trailerYtIds
     )
 
+    @Test
+    fun `facts ride along - vote count, trimmed directors and no cast from a preview`() {
+        val candidate = FeedCandidateMapper.fromMetaPreview(
+            preview().copy(voteCount = 4200, director = listOf(" Frank Darabont ", " ")),
+            FeedSourceKind.ADDON_CATALOG,
+            sourceRank = 0,
+            sourceSize = 1
+        )
+
+        assertEquals(4200, candidate.voteCount)
+        assertEquals(listOf("Frank Darabont"), candidate.directors)
+        assertTrue(candidate.cast.isEmpty())
+        assertNull("no franchise key until the scorer lane ships one", candidate.franchise)
+        assertNull(candidate.followUpOf)
+    }
+
+    @Test
+    fun `a preview without facts leaves them unknown`() {
+        val candidate = FeedCandidateMapper.fromMetaPreview(preview(), FeedSourceKind.ADDON_CATALOG, 0, 1)
+
+        assertNull(candidate.voteCount)
+        assertTrue(candidate.directors.isEmpty())
+    }
+
     private fun seed(genres: List<String>) = FeedSeed(
         meta = Meta(
             id = "tt0113277",

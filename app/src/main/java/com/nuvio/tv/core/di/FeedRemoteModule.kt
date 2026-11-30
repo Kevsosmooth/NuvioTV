@@ -4,6 +4,7 @@ import com.nuvio.tv.data.feed.remote.SimklRelatedFeedSource
 import com.nuvio.tv.data.feed.remote.TmdbDiscoverFeedSource
 import com.nuvio.tv.data.feed.remote.TmdbFeedAliasResolver
 import com.nuvio.tv.data.feed.remote.TmdbRelatedFeedSource
+import com.nuvio.tv.data.feed.remote.TmdbTrendingFeedSource
 import com.nuvio.tv.data.feed.remote.TraktRelatedFeedSource
 import com.nuvio.tv.domain.feed.source.FeedAliasResolver
 import com.nuvio.tv.domain.feed.source.FeedCandidateSource
@@ -20,6 +21,10 @@ abstract class FeedRemoteModule {
     @Binds
     @IntoSet
     abstract fun bindTmdbDiscoverSource(source: TmdbDiscoverFeedSource): FeedCandidateSource
+
+    @Binds
+    @IntoSet
+    abstract fun bindTmdbTrendingSource(source: TmdbTrendingFeedSource): FeedCandidateSource
 
     @Binds
     @IntoSet

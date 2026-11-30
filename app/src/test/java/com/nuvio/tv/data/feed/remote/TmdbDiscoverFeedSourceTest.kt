@@ -99,6 +99,7 @@ class TmdbDiscoverFeedSourceTest {
         assertEquals(listOf("action"), movie.genres)
         assertEquals(2026, movie.year)
         assertEquals(7.0f, movie.rating)
+        assertEquals(300, movie.voteCount)
         val show = page.first { it.ids == setOf("tmdb:2100") }
         assertEquals("series", show.type)
         assertEquals("Show 2100", show.name)

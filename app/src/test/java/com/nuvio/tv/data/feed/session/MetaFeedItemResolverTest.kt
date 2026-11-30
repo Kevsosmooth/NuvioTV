@@ -80,6 +80,38 @@ class MetaFeedItemResolverTest {
     }
 
     @Test
+    fun `the first five cast names and the directors of the meta land on the candidate`() = runTest {
+        val candidate = feedCandidate("tt5")
+        val meta = feedTestMeta("tt5").copy(
+            trailerYtIds = listOf("ddd"),
+            cast = listOf("A One", " B Two ", "", "C Three", "D Four", "E Five", "F Six"),
+            director = listOf("Dana Director", " ")
+        )
+        every { metaRepository.getCachedMeta("movie", "tt5") } returns meta
+        coEvery { trailerService.getTrailerPlaybackSourceFromYouTubeUrl(any(), any(), any(), 720) } returns
+            TrailerPlaybackSource(videoUrl = "https://v/ddd")
+
+        val item = resolver.resolve(candidate, maxHeight = 720)
+
+        assertEquals(listOf("A One", "B Two", "C Three", "D Four", "E Five"), item?.candidate?.cast)
+        assertEquals(listOf("Dana Director"), item?.candidate?.directors)
+        assertEquals(candidate.ids, item?.candidate?.ids)
+    }
+
+    @Test
+    fun `a meta without cast or directors keeps the facts the candidate already has`() = runTest {
+        val candidate = feedCandidate("tt6").copy(cast = listOf("Known Actor"), directors = listOf("Known Director"))
+        every { metaRepository.getCachedMeta("movie", "tt6") } returns feedTestMeta("tt6").copy(trailerYtIds = listOf("eee"))
+        coEvery { trailerService.getTrailerPlaybackSourceFromYouTubeUrl(any(), any(), any(), 720) } returns
+            TrailerPlaybackSource(videoUrl = "https://v/eee")
+
+        val item = resolver.resolve(candidate, maxHeight = 720)
+
+        assertEquals(listOf("Known Actor"), item?.candidate?.cast)
+        assertEquals(listOf("Known Director"), item?.candidate?.directors)
+    }
+
+    @Test
     fun `no meta or no trailer means no item`() = runTest {
         val noMeta = feedCandidate("tt3")
         every { metaRepository.getCachedMeta("movie", "tt3") } returns null
