@@ -4,7 +4,6 @@ import com.nuvio.tv.domain.feed.FEED_TEST_NOW
 import com.nuvio.tv.domain.feed.feedCandidate
 import com.nuvio.tv.domain.feed.scored
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -17,11 +16,10 @@ class FeedContractStubsTest {
     private val context = FeedAssemblyContext(genreWeights = emptyMap(), eventCount = 0)
 
     @Test
-    fun planStagesKeepTheRankingAndAreNotFreshShort() {
+    fun planStagesKeepTheRankingWithAnEmptyLedger() {
         val staged = FeedPlanStages(now = clock).apply(pool, FeedProfile(), signals, wanted = 30)
 
         assertEquals(pool, staged.ranked)
-        assertFalse(staged.freshShort)
     }
 
     @Test

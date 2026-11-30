@@ -1,6 +1,8 @@
 package com.nuvio.tv.data.local
 
 import com.nuvio.tv.domain.feed.rank.FeedProfile
+import com.nuvio.tv.domain.feed.rank.FeedSeenEntry
+import com.nuvio.tv.domain.feed.rank.FeedSeenOutcome
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -15,7 +17,14 @@ class FeedProfileCodecTest {
         seedGenres = mapOf("tt5" to listOf("crime", "drama"), "tt6" to emptyList()),
         lastDecayMs = 1_699_999_999_999L,
         homeFocusDay = 20_400L,
-        homeFocusGains = mapOf("horror" to 0.3)
+        homeFocusGains = mapOf("horror" to 0.3),
+        seenLog = mapOf(
+            "tt1" to FeedSeenEntry(1_700_000_000_000L, FeedSeenOutcome.SHOWN),
+            "tmdb:2" to FeedSeenEntry(1_700_000_001_000L, FeedSeenOutcome.SKIPPED),
+            "tt3" to FeedSeenEntry(1_700_000_002_000L, FeedSeenOutcome.WATCHED),
+            "tt4" to FeedSeenEntry(1_700_000_003_000L, FeedSeenOutcome.FINISHED)
+        ),
+        affinity = mapOf("p:jane doe" to 1.5, "f:matrix" to -0.25)
     )
 
     @Test
@@ -97,5 +106,38 @@ class FeedProfileCodecTest {
         val decoded = FeedProfileCodec.decode(FeedProfileCodec.encode(FeedProfile(hiddenIds = hidden)))
         assertEquals(FeedProfileCodec.MAX_HIDDEN, decoded.hiddenIds.size)
         assertEquals((50 until total).map { "id$it" }, decoded.hiddenIds.toList())
+    }
+
+    @Test
+    fun `json from before the seen ledger decodes to an empty ledger and affinity`() {
+        val decoded = FeedProfileCodec.decode("""{"eventCount":3,"seenAtMs":{"tt1":5}}""")
+        assertEquals(FeedProfile(eventCount = 3, seenAtMs = mapOf("tt1" to 5L)), decoded)
+    }
+
+    @Test
+    fun `bad seen log entries are dropped and the rest kept`() {
+        val raw = """
+            {"seenLog":{"ok":[7,"W"],"code":[7,"X"],"short":[7],"text":"W","time":["x","F"]},
+             "affinity":{"p:a":0.5,"p:b":"x"}}
+        """.trimIndent()
+        val decoded = FeedProfileCodec.decode(raw)
+        assertEquals(mapOf("ok" to FeedSeenEntry(7L, FeedSeenOutcome.WATCHED)), decoded.seenLog)
+        assertEquals(mapOf("p:a" to 0.5), decoded.affinity)
+    }
+
+    @Test
+    fun `seen log keeps the newest entries when over the cap`() {
+        val total = FeedProfileCodec.MAX_SEEN_LOG + 100
+        val log = (0 until total).associate { "id$it" to FeedSeenEntry(it.toLong(), FeedSeenOutcome.SHOWN) }
+        val decoded = FeedProfileCodec.decode(FeedProfileCodec.encode(FeedProfile(seenLog = log)))
+        assertEquals((100 until total).associate { "id$it" to FeedSeenEntry(it.toLong(), FeedSeenOutcome.SHOWN) }, decoded.seenLog)
+    }
+
+    @Test
+    fun `affinity keeps the largest magnitudes when over the cap`() {
+        val total = FeedProfileCodec.MAX_AFFINITY + 20
+        val affinity = (0 until total).associate { "p:$it" to if (it % 2 == 0) it.toDouble() else -it.toDouble() }
+        val decoded = FeedProfileCodec.decode(FeedProfileCodec.encode(FeedProfile(affinity = affinity)))
+        assertEquals(affinity.filterKeys { it.removePrefix("p:").toInt() >= 20 }, decoded.affinity)
     }
 }

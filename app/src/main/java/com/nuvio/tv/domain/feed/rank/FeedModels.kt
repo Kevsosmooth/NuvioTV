@@ -124,9 +124,14 @@ data class FeedProfile(
 
 enum class FeedSlotKind { RANKED, EXPLORE, PROBE }
 
-/** A candidate with its score; [slot] says which assembly rule placed it. */
+/**
+ * A candidate with its score; [slot] says which assembly rule placed it. [lastResort] marks a title
+ * the seen ledger admits only to fill a short pool (finished earlier): assembly places it only
+ * when no other title passes no-repeat.
+ */
 data class FeedScoredCandidate(
     val candidate: FeedCandidate,
     val score: Double,
-    val slot: FeedSlotKind = FeedSlotKind.RANKED
+    val slot: FeedSlotKind = FeedSlotKind.RANKED,
+    val lastResort: Boolean = false
 )
