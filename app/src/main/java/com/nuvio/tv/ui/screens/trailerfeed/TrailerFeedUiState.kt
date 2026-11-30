@@ -3,7 +3,7 @@ package com.nuvio.tv.ui.screens.trailerfeed
 import com.nuvio.tv.domain.feed.session.FeedItem
 import com.nuvio.tv.domain.feed.session.FeedPhase
 
-enum class FeedMode { WATCH, BUTTONS }
+enum class FeedMode { WATCH, BUTTONS, CAST }
 
 enum class FeedToast { FIRST, LAST, ADDED, REMOVED, NOT_INTERESTED }
 
@@ -41,6 +41,8 @@ sealed interface TrailerFeedIntent {
     data class Seek(val deltaMs: Long) : TrailerFeedIntent
     data object OpenButtons : TrailerFeedIntent
     data object CloseButtons : TrailerFeedIntent
+    data object OpenCast : TrailerFeedIntent
+    data object CloseCast : TrailerFeedIntent
     data object WatchNow : TrailerFeedIntent
     data object Details : TrailerFeedIntent
     data object ToggleMyList : TrailerFeedIntent

@@ -133,6 +133,8 @@ class TrailerFeedViewModel @Inject constructor(
             is TrailerFeedIntent.Seek -> seek(intent.deltaMs)
             TrailerFeedIntent.OpenButtons -> setMode(FeedMode.BUTTONS)
             TrailerFeedIntent.CloseButtons -> setMode(FeedMode.WATCH)
+            TrailerFeedIntent.OpenCast -> setMode(FeedMode.CAST)
+            TrailerFeedIntent.CloseCast -> setMode(FeedMode.BUTTONS)
             TrailerFeedIntent.WatchNow -> startTrip(FeedActionKind.WATCH_NOW, playOnLoad = true)
             TrailerFeedIntent.Details -> startTrip(FeedActionKind.DETAILS, playOnLoad = false)
             TrailerFeedIntent.ToggleMyList -> toggleMyList()

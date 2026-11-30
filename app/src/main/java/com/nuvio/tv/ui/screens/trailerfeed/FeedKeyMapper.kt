@@ -87,8 +87,11 @@ class FeedKeyMapper {
     companion object {
         const val SEEK_STEP_MS = 10_000L
 
-        /** Back closes the buttons; while watching (null) the route opens the side menu instead (D2). */
-        fun backIntent(mode: FeedMode): TrailerFeedIntent? =
-            if (mode == FeedMode.BUTTONS) TrailerFeedIntent.CloseButtons else null
+        /** Back closes the cast panel or the buttons; while watching (null) the route opens the side menu instead (D2). */
+        fun backIntent(mode: FeedMode): TrailerFeedIntent? = when (mode) {
+            FeedMode.BUTTONS -> TrailerFeedIntent.CloseButtons
+            FeedMode.CAST -> TrailerFeedIntent.CloseCast
+            FeedMode.WATCH -> null
+        }
     }
 }

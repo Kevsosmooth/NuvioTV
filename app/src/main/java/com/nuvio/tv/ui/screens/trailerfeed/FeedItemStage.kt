@@ -123,7 +123,8 @@ private fun BoxScope.FeedSlotInfo(
     state: TrailerFeedUiState,
     onIntent: (TrailerFeedIntent) -> Unit
 ) {
-    val showActions = state.mode == FeedMode.BUTTONS
+    // The cast panel opens over the row, so the row stays composed and focus can return to Cast.
+    val showActions = state.mode != FeedMode.WATCH
     AnimatedVisibility(
         visible = state.infoVisible || showActions,
         enter = fadeIn(tween(INFO_FADE_MS)),

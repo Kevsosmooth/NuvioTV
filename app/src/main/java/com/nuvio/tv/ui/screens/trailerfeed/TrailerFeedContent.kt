@@ -101,7 +101,7 @@ fun TrailerFeedContent(
 /** The chrome that stays put while titles slide: up-next chip, captions, play icon, progress bar. */
 @Composable
 private fun BoxScope.FeedChrome(state: TrailerFeedUiState) {
-    val infoShown = state.infoVisible || state.mode == FeedMode.BUTTONS
+    val infoShown = state.infoVisible || state.mode != FeedMode.WATCH
     val edge = NuvioTheme.spacing.xxxl
     val upNext = state.upNextName
     AnimatedVisibility(
