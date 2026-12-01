@@ -52,7 +52,7 @@ class FeedCandidateMapperTest {
         assertEquals(4200, candidate.voteCount)
         assertEquals(listOf("Frank Darabont"), candidate.directors)
         assertTrue(candidate.cast.isEmpty())
-        assertNull("no franchise key until the scorer lane ships one", candidate.franchise)
+        assertEquals("the shawshank redemption", candidate.franchise)
         assertNull(candidate.followUpOf)
     }
 

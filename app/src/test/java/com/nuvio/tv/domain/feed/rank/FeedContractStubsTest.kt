@@ -4,7 +4,6 @@ import com.nuvio.tv.domain.feed.FEED_TEST_NOW
 import com.nuvio.tv.domain.feed.feedCandidate
 import com.nuvio.tv.domain.feed.scored
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -50,10 +49,5 @@ class FeedContractStubsTest {
         val after = learner.left(FeedProfile(), FeedEvent.TrailerLeft(candidate, 0.5, 10_000L))
 
         assertEquals(mapOf("tt1" to FEED_TEST_NOW, "tmdb:9" to FEED_TEST_NOW), after.seenAtMs)
-    }
-
-    @Test
-    fun franchiseKeyIsNullForNow() {
-        assertNull(FeedFranchise.keyOf("The Matrix Reloaded"))
     }
 }
