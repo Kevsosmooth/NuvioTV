@@ -4,14 +4,19 @@ import com.nuvio.tv.domain.feed.FEED_TEST_DAY_MS
 import com.nuvio.tv.domain.feed.FEED_TEST_NOW
 import com.nuvio.tv.domain.feed.rank.FeedAssemblyContext
 import com.nuvio.tv.domain.feed.rank.FeedCandidate
+import com.nuvio.tv.domain.feed.rank.FeedEvent
+import com.nuvio.tv.domain.feed.rank.FeedFollowUpState
+import com.nuvio.tv.domain.feed.rank.FeedFollowUpTrigger
 import com.nuvio.tv.domain.feed.rank.FeedGenreBlock
 import com.nuvio.tv.domain.feed.rank.FeedLearner
 import com.nuvio.tv.domain.feed.rank.FeedPageAssembler
+import com.nuvio.tv.domain.feed.rank.FeedPlanStages
 import com.nuvio.tv.domain.feed.rank.FeedProfile
 import com.nuvio.tv.domain.feed.rank.FeedQueuePlanner
 import com.nuvio.tv.domain.feed.rank.FeedRankContext
 import com.nuvio.tv.domain.feed.rank.FeedScoredCandidate
 import com.nuvio.tv.domain.feed.rank.FeedScorer
+import com.nuvio.tv.domain.feed.rank.FeedSessionSignals
 import com.nuvio.tv.domain.feed.rank.FeedTastePrior
 import com.nuvio.tv.domain.feed.rank.FeedWeights
 import kotlin.random.Random
@@ -22,8 +27,9 @@ import kotlin.random.Random
  * The loop the feed screen is expected to run: open a queue (rank -> assemble); play the queue
  * head; feed the viewer's events to the learner; then rebuild the queue ahead from the whole
  * re-ranked pool with the head pinned (the buffered next trailer), blocking a "Not interested" main
- * genre for the next 5 slots. [openPage] shows what a fresh feed open would look like right now
- * without touching the session.
+ * genre for the next 5 slots. The plan stages (seen ledger, follow-up bias) run between rank and
+ * assembly; [related] stands in for the follow-up fetch. [newVisit] leaves and reopens the feed.
+ * [openPage] shows what a fresh feed open would look like right now without touching the session.
  */
 class FeedSimulator(
     private val persona: FeedPersona,
@@ -31,7 +37,8 @@ class FeedSimulator(
     withHistory: Boolean = false,
     private val catalog: FeedFixtureCatalog = FeedFixtureCatalog.DEFAULT,
     startMs: Long = FEED_TEST_NOW,
-    private val weights: FeedWeights = FeedWeights.DEFAULT
+    private val weights: FeedWeights = FeedWeights.DEFAULT,
+    private val related: (FeedCandidate) -> List<FeedCandidate> = { emptyList() }
 ) {
     var nowMs: Long = startMs
         private set
@@ -42,12 +49,16 @@ class FeedSimulator(
     private val tastePrior = FeedTastePrior(weights, clock)
     private val assembler = FeedPageAssembler(weights)
     private val planner = FeedQueuePlanner(weights, assembler)
+    private val planStages = FeedPlanStages(weights, clock)
+    private var followUp = FeedFollowUpState(weights)
+    private var visitStartMs: Long = startMs
     private val viewer = FeedViewer(persona, Random(seed * VIEWER_SEED_SALT + 1))
     private val prior: Map<String, Double> =
         if (withHistory) tastePrior.build(persona.historySeeds(startMs)) else emptyMap()
     private val rejected = persona.notInterested.toMutableSet()
     private val queue = mutableListOf<FeedScoredCandidate>()
     private val playedTitles = mutableListOf<FeedCandidate>()
+    private val visitPlayed = mutableListOf<FeedCandidate>()
     private val presses = mutableListOf<Int>()
     private var block: FeedGenreBlock? = null
 
@@ -61,6 +72,14 @@ class FeedSimulator(
     /** Every trailer played so far, in order. */
     val played: List<FeedCandidate>
         get() = playedTitles
+
+    /** The planned queue ahead, pinned head first (read-only, for bar tests). */
+    val upcoming: List<FeedCandidate>
+        get() = queue.map { it.candidate }
+
+    /** The follow-up signals the next rebuild would see (boost in force, demotions). */
+    val followUpSignals: FeedSessionSignals
+        get() = followUp.signals(visitStartMs)
 
     /** Indexes into [played] of the trailers that got "Not interested". */
     val notInterestedAt: List<Int>
@@ -88,9 +107,17 @@ class FeedSimulator(
         if (queue.isEmpty()) rebuild()
         val current = queue.removeAt(0).candidate
         playedTitles += current
+        visitPlayed += current
+        profile = learner.apply(profile, FeedEvent.TrailerShown(current))
+        followUp.onShown(current)
         val reaction = viewer.react(current, rejected)
         nowMs += reaction.watchedMs
-        reaction.events.forEach { profile = learner.apply(profile, it) }
+        reaction.events.forEach { event ->
+            profile = learner.apply(profile, event)
+            if (followUp.trigger(event) == FeedFollowUpTrigger.FOLLOW) {
+                followUp.arm(current, related(current), catalog.titles)
+            }
+        }
         nowMs += BETWEEN_TRAILERS_MS
         if (reaction.notInterested) presses += playedTitles.lastIndex
         block = planner.nextBlock(block, current.mainGenre.takeIf { reaction.notInterested })
@@ -99,6 +126,21 @@ class FeedSimulator(
         reranks++
         if (queue.take(PINNED) != pinnedBefore) pinnedHeadChanges++
         return current
+    }
+
+    /**
+     * Leaves the feed for [gapMs] and opens it again: a new visit with an empty queue, no in-visit
+     * history, no follow-up and no genre block, after the open-time decay.
+     */
+    fun newVisit(gapMs: Long) {
+        nowMs += gapMs
+        visitStartMs = nowMs
+        queue.clear()
+        visitPlayed.clear()
+        block = null
+        followUp = FeedFollowUpState(weights)
+        profile = learner.decay(profile)
+        rebuild()
     }
 
     /** The page a fresh feed open would show for the current profile. */
@@ -110,11 +152,18 @@ class FeedSimulator(
         scorer.breakdown(candidate, rankContext(), nowMs + days * FEED_TEST_DAY_MS).seen
 
     private fun rebuild() {
-        val rebuilt = planner.rebuild(
+        val signals = followUp.signals(visitStartMs)
+        val staged = planStages.apply(
             scorer.rank(catalog.titles, rankContext()),
-            playedTitles,
+            profile,
+            signals,
+            weights.assembly.pageSize
+        )
+        val rebuilt = planner.rebuild(
+            staged.ranked,
+            visitPlayed,
             queue.take(PINNED),
-            assemblyContext(emptyList()).copy(block = block)
+            assemblyContext(emptyList()).copy(block = block, followUp = signals.followUp)
         )
         queue.clear()
         queue += rebuilt

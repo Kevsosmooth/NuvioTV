@@ -33,7 +33,7 @@ class MetaFeedItemResolver @Inject constructor(
         if (source.videoUrl.isBlank()) return null
         return FeedItem(
             key = meta.id,
-            candidate = candidate,
+            candidate = withMetaFacts(candidate, meta),
             meta = meta,
             trailer = FeedTrailer(
                 videoUrl = source.videoUrl,
@@ -44,6 +44,14 @@ class MetaFeedItemResolver @Inject constructor(
             badge = FeedWatchBadge.None
         )
     }
+
+    /** The full Meta knows the cast and directors a preview lacks; the current item feeds the learner. */
+    private fun withMetaFacts(candidate: FeedCandidate, meta: Meta): FeedCandidate = candidate.copy(
+        cast = meta.cast.cleanNames().take(MAX_CAST_NAMES).ifEmpty { candidate.cast },
+        directors = meta.director.cleanNames().ifEmpty { candidate.directors }
+    )
+
+    private fun List<String>.cleanNames(): List<String> = map(String::trim).filter(String::isNotEmpty)
 
     private suspend fun youtubeSource(meta: Meta, candidate: FeedCandidate, maxHeight: Int): TrailerPlaybackSource? {
         for (id in youtubeIdsOf(meta)) {
@@ -86,6 +94,7 @@ class MetaFeedItemResolver @Inject constructor(
     internal companion object {
         const val META_TIMEOUT_MS = 4_000L
         const val MAX_YOUTUBE_IDS = 3
+        const val MAX_CAST_NAMES = 5
         private const val TMDB_PREFIX = "tmdb:"
 
         /** Meta's YouTube trailer ids, `trailerYtIds` before `trailers`, blanks and repeats dropped. */

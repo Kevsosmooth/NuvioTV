@@ -68,6 +68,7 @@ class TmdbRelatedFeedSourceTest {
         assertEquals(listOf(0, 1), page.map { it.sourceRank })
         assertEquals(listOf(2, 2), page.map { it.sourceSize })
         assertNull("too few votes for a trustworthy rating", page[1].rating)
+        assertEquals(listOf(500, 3), page.map { it.voteCount })
     }
 
     @Test

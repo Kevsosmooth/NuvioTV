@@ -35,6 +35,13 @@ class FeedTierResolverTest {
     }
 
     @Test
+    fun `every tier gives trending 3 slots taken from discover`() {
+        FeedTier.entries.forEach { tier -> assertEquals("tier $tier", TRENDING_SLOTS, tier.trending) }
+        assertEquals(3, TRENDING_SLOTS)
+        assertEquals(listOf(9, 3, 2, 2, 2), FeedTier.entries.map { it.discover })
+    }
+
+    @Test
     fun `no history is the cold tier even with a tracker connected`() = runTest {
         assertEquals(FeedTier.A_COLD, resolver(trakt = true, simkl = true).first.resolve(hasLocalHistory = false).tier)
         assertEquals(FeedTier.A_COLD, resolver(trakt = false, simkl = false).first.resolve(hasLocalHistory = false).tier)

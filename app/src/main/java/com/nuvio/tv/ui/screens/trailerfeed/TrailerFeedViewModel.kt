@@ -36,10 +36,11 @@ data class FeedDetailTrip(val itemId: String, val itemType: String, val playOnLo
 private enum class FeedScreenPhase { CLOSED, ACTIVE, PARKED }
 
 /**
- * The Trailer Feed screen. Owns its [FeedSession] (opened on [enter], closed on [leave]) and drives
+ * The Trailer Feed screen. Opens its [FeedSession] on [enter] and holds it on [leave], and drives
  * the shared [FeedPlayback]: every queue change shows the current title with its neighbours to
  * preload. [park] keeps both for a quick return (Detail trip, app in background); [enter] then
- * resumes the same title at the parked position.
+ * resumes the same title at the parked position. After a leave, the first show of an adopted or
+ * restored queue starts at its [FeedQueueState.resume] point.
  */
 @HiltViewModel
 class TrailerFeedViewModel @Inject constructor(
@@ -62,6 +63,7 @@ class TrailerFeedViewModel @Inject constructor(
     private var tripPending = false
     private var parkedKey: String? = null
     private var parkedPositionMs = 0L
+    private var resumeArmed = false
     private var shownWindow: FeedPlaybackWindow? = null
     private var wantPlaying = true
     private var pendingNext = false
@@ -84,23 +86,26 @@ class TrailerFeedViewModel @Inject constructor(
             FeedScreenPhase.PARKED -> resume()
             FeedScreenPhase.CLOSED -> {
                 phase = FeedScreenPhase.ACTIVE
+                resumeArmed = true
                 timers.reset()
                 session.open(viewModelScope)
                 // A fresh queue (warm one too old or missing) must not play preloads warmed for another.
                 if (session.state.value.items.isEmpty()) playback.discardWarm()
                 activatePlayback()
-                showWindowIfNew()
+                // Queue updates are ignored while closed, so catch up on the adopted queue here.
+                onQueue(session.state.value)
             }
         }
         timers.showInfo()
     }
 
-    /** Stops playback and frees the decoder, keeping the session and preloads. Idempotent. */
+    /** Stops playback and frees the decoder, keeping the session and preloads; saves the place. Idempotent. */
     fun park() {
         if (phase != FeedScreenPhase.ACTIVE) return
         phase = FeedScreenPhase.PARKED
         parkedKey = _uiState.value.item?.key
         parkedPositionMs = playback.park()
+        session.checkpoint(parkedPositionMs)
     }
 
     /** The route left composition: a pending Detail trip keeps the feed parked, anything else leaves. */
@@ -108,21 +113,26 @@ class TrailerFeedViewModel @Inject constructor(
         if (tripPending) park() else leave()
     }
 
-    /** Closes the session and releases the player; the next [enter] starts a fresh feed. Idempotent. */
+    /**
+     * Holds the session at the current position and releases the player; the next [enter] gets the
+     * held place back while the session still keeps it. Idempotent. Also runs from [onCleared], so
+     * nothing here may rely on [viewModelScope].
+     */
     fun leave() {
         if (phase == FeedScreenPhase.CLOSED) return
+        val positionMs = if (phase == FeedScreenPhase.PARKED) parkedPositionMs else playback.park()
         phase = FeedScreenPhase.CLOSED
         tripPending = false
         parkedKey = null
         parkedPositionMs = 0L
+        resumeArmed = false
         shownWindow = null
         pendingNext = false
         reportedErrorKey = null
-        session.close()
+        session.hold(positionMs)
         playback.release()
         timers.reset()
         _uiState.value = TrailerFeedUiState()
-        session.prewarm()
     }
 
     fun onIntent(intent: TrailerFeedIntent) {
@@ -133,6 +143,8 @@ class TrailerFeedViewModel @Inject constructor(
             is TrailerFeedIntent.Seek -> seek(intent.deltaMs)
             TrailerFeedIntent.OpenButtons -> setMode(FeedMode.BUTTONS)
             TrailerFeedIntent.CloseButtons -> setMode(FeedMode.WATCH)
+            TrailerFeedIntent.OpenCast -> setMode(FeedMode.CAST)
+            TrailerFeedIntent.CloseCast -> setMode(FeedMode.BUTTONS)
             TrailerFeedIntent.WatchNow -> startTrip(FeedActionKind.WATCH_NOW, playOnLoad = true)
             TrailerFeedIntent.Details -> startTrip(FeedActionKind.DETAILS, playOnLoad = false)
             TrailerFeedIntent.ToggleMyList -> toggleMyList()
@@ -150,8 +162,11 @@ class TrailerFeedViewModel @Inject constructor(
         phase = FeedScreenPhase.ACTIVE
         wantPlaying = true
         activatePlayback()
-        val window = feedWindowFor(session.state.value) ?: return
-        val start = if (window.current.key == parkedKey) parkedPositionMs else 0L
+        val queue = session.state.value
+        val window = feedWindowFor(queue) ?: return
+        // Parked before the first show of a held queue: that queue's resume point still applies.
+        val resumeStart = firstShowStart(queue, window)
+        val start = if (window.current.key == parkedKey) parkedPositionMs else resumeStart
         shownWindow = window
         playback.show(window, start)
     }
@@ -168,7 +183,9 @@ class TrailerFeedViewModel @Inject constructor(
         _uiState.update { it.copy(upNextName = upNextFor(session.state.value)) }
     }
 
+    /** A held queue keeps running after [leave]; the closed screen ignores it until the next [enter]. */
     private fun onQueue(queue: FeedQueueState) {
+        if (phase == FeedScreenPhase.CLOSED) return
         val item = queue.items.getOrNull(queue.index)
         val previousKey = _uiState.value.item?.key
         _uiState.update { it.copy(phase = queue.phase, item = item, upNextName = upNextFor(queue)) }
@@ -184,10 +201,18 @@ class TrailerFeedViewModel @Inject constructor(
     /** Shows the current window unless it is already up; a prewarmed queue reaches here from [enter]. */
     private fun showWindowIfNew() {
         if (phase != FeedScreenPhase.ACTIVE) return
-        val window = feedWindowFor(session.state.value) ?: return
+        val queue = session.state.value
+        val window = feedWindowFor(queue) ?: return
         if (window == shownWindow) return
         shownWindow = window
-        playback.show(window)
+        playback.show(window, firstShowStart(queue, window))
+    }
+
+    /** The resume point applies to the first show after [enter] only, and only on its own title. */
+    private fun firstShowStart(queue: FeedQueueState, window: FeedPlaybackWindow): Long {
+        if (!resumeArmed) return 0L
+        resumeArmed = false
+        return queue.resume?.takeIf { it.key == window.current.key }?.positionMs ?: 0L
     }
 
     private fun onNewCurrent() {

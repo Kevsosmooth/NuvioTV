@@ -27,8 +27,8 @@ class DefaultFeedSessionEventsTest {
         return harness
     }
 
-    private fun mixedHarness(preload: Int = 1) =
-        FeedSessionHarness(catalogSource(feedTestCatalog("c", 30, GENRES)), preload = preload)
+    private fun TestScope.mixedHarness(preload: Int = 1) =
+        FeedSessionHarness(backgroundScope, catalogSource(feedTestCatalog("c", 30, GENRES)), preload = preload)
 
     @Test
     fun `leaving a trailer writes a TrailerLeft event`() = runTest {

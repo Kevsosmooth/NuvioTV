@@ -30,8 +30,8 @@ class FeedLearnerTest {
 
         assertEquals(3.75, loved.weight("crime"), 1e-9)
         assertEquals(0.75, loved.weight("thriller"), 1e-9)
-        assertEquals(3.0, liked.weight("crime"), 1e-9)
-        assertEquals(0.6, liked.weight("thriller"), 1e-9)
+        assertEquals(1.5, liked.weight("crime"), 1e-9)
+        assertEquals(0.3, liked.weight("thriller"), 1e-9)
         assertEquals(-1.5, skipped.weight("crime"), 1e-9)
         assertEquals(-0.3, skipped.weight("thriller"), 1e-9)
         assertEquals(0.75, neutral.weight("crime"), 1e-9)
@@ -48,11 +48,11 @@ class FeedLearnerTest {
 
     @Test
     fun `cold start learns x2 for events 1-10 and x1_5 for events 11-25`() {
-        assertEquals(6.0, leave(FeedProfile(eventCount = 0), 0.6, 40_000).weight("crime"), 1e-9)
-        assertEquals(6.0, leave(FeedProfile(eventCount = 9), 0.6, 40_000).weight("crime"), 1e-9)
-        assertEquals(4.5, leave(FeedProfile(eventCount = 10), 0.6, 40_000).weight("crime"), 1e-9)
-        assertEquals(4.5, leave(FeedProfile(eventCount = 24), 0.6, 40_000).weight("crime"), 1e-9)
-        assertEquals(3.0, leave(FeedProfile(eventCount = 25), 0.6, 40_000).weight("crime"), 1e-9)
+        assertEquals(3.0, leave(FeedProfile(eventCount = 0), 0.6, 40_000).weight("crime"), 1e-9)
+        assertEquals(3.0, leave(FeedProfile(eventCount = 9), 0.6, 40_000).weight("crime"), 1e-9)
+        assertEquals(2.25, leave(FeedProfile(eventCount = 10), 0.6, 40_000).weight("crime"), 1e-9)
+        assertEquals(2.25, leave(FeedProfile(eventCount = 24), 0.6, 40_000).weight("crime"), 1e-9)
+        assertEquals(1.5, leave(FeedProfile(eventCount = 25), 0.6, 40_000).weight("crime"), 1e-9)
         assertEquals(listOf(2.0, 2.0, 1.5, 1.5, 1.0), listOf(1, 10, 11, 25, 26).map(learner::learningRate))
     }
 
@@ -104,7 +104,7 @@ class FeedLearnerTest {
 
         assertEquals(mapOf("crime" to 1.0), before.learnedGenreWeights)
         assertEquals(30, before.eventCount)
-        assertEquals(4.0, after.weight("crime"), 1e-9)
+        assertEquals(2.5, after.weight("crime"), 1e-9)
     }
 
     @Test
@@ -119,6 +119,25 @@ class FeedLearnerTest {
         assertEquals(mapOf("crime" to 4.0, "comedy" to -1.0), decayed.learnedGenreWeights)
         assertEquals(0.4, decayed.typeAffinity.getValue("movie"), 1e-9)
         assertEquals(FEED_TEST_NOW, decayed.lastDecayMs)
+    }
+
+    @Test
+    fun `decay halves affinity every 45 days and drops keys below 0_05`() {
+        val profile = FeedProfile(
+            affinity = mapOf("d:jane roe" to 3.0, "p:extra" to 0.08),
+            lastDecayMs = FEED_TEST_NOW - 45 * FEED_TEST_DAY_MS
+        )
+
+        assertEquals(mapOf("d:jane roe" to 1.5), learner.decay(profile).affinity)
+    }
+
+    @Test
+    fun `a finish also teaches the affinity of the title's director and franchise`() {
+        val directed = crimeThriller.copy(directors = listOf("Jane Roe"), franchise = "saga")
+
+        val after = learner.apply(warm, FeedEvent.TrailerLeft(directed, 0.95, 140_000))
+
+        assertEquals(mapOf("d:jane roe" to 1.0, "f:saga" to 1.0), after.affinity)
     }
 
     @Test

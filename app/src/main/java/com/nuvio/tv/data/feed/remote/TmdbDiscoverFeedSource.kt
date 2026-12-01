@@ -143,8 +143,11 @@ class TmdbDiscoverFeedSource internal constructor(
         stream.genreIds.takeIf { it.isNotEmpty() }?.joinToString("|")
 }
 
-/** A throwaway preview carrying only what FeedCandidateMapper reads. TMDB ids arrive as `tmdb:N`. */
-private fun TmdbDiscoverResult.toFeedPreview(media: TmdbFeedMedia): MetaPreview? {
+/**
+ * A throwaway preview carrying only what FeedCandidateMapper reads. TMDB ids arrive as `tmdb:N`.
+ * The trending list has the same result shape, so TmdbTrendingFeedSource reuses it.
+ */
+internal fun TmdbDiscoverResult.toFeedPreview(media: TmdbFeedMedia): MetaPreview? {
     if (id <= 0) return null
     val names = if (media == TmdbFeedMedia.TV) listOf(name, originalName, title) else listOf(title, originalTitle, name)
     val displayName = names.firstOrNull { !it.isNullOrBlank() } ?: return null
@@ -161,6 +164,7 @@ private fun TmdbDiscoverResult.toFeedPreview(media: TmdbFeedMedia): MetaPreview?
         releaseInfo = date?.take(4),
         imdbRating = voteAverage?.takeIf { (voteCount ?: 0) >= MIN_RATING_VOTES }?.toFloat(),
         genres = TmdbGenreNames.namesOf(genreIds, media),
-        released = date
+        released = date,
+        voteCount = voteCount
     )
 }

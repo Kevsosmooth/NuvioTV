@@ -12,6 +12,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.ThumbDown
 import androidx.compose.runtime.Composable
@@ -47,22 +48,27 @@ private val PlayIconSize = 18.dp
 private val ActionIconSize = 22.dp
 
 /**
- * Watch now, Details, My List and Not interested. Shown only in buttons mode; Watch now takes
- * focus when the row appears. Focus grows a button to 1.1x with a solid white ring.
+ * Watch now, Details, Cast (only when [hasCast]), My List and Not interested. Shown only in buttons
+ * mode; Watch now takes focus when the row appears, and Cast takes it back when the cast panel
+ * ([castOpen]) closes. Focus grows a button to 1.1x with a solid white ring.
  */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
 fun FeedActionRow(
     inMyList: Boolean,
     onIntent: (TrailerFeedIntent) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    hasCast: Boolean = false,
+    castOpen: Boolean = false
 ) {
     val firstFocus = remember { FocusRequester() }
     // Remember which action has focus, not its text, so the hint follows a My List toggle.
     var focusedAction by remember { mutableStateOf<FocusedAction?>(null) }
     LaunchedEffect(Unit) { firstFocus.requestFocusAfterFrames() }
+    val castFocus = rememberCastFocusReturn(castOpen)
 
     val detailsLabel = stringResource(R.string.trailer_feed_action_details)
+    val castLabel = stringResource(R.string.trailer_feed_action_cast)
     val myListLabel = stringResource(
         if (inMyList) R.string.trailer_feed_action_my_list_remove else R.string.trailer_feed_action_my_list_add
     )
@@ -81,6 +87,11 @@ fun FeedActionRow(
         FeedIconAction(Icons.Outlined.Info, detailsLabel, { focusedAction = FocusedAction.DETAILS }) {
             onIntent(TrailerFeedIntent.Details)
         }
+        if (hasCast) {
+            FeedIconAction(Icons.Outlined.Groups, castLabel, { focusedAction = FocusedAction.CAST }, Modifier.focusRequester(castFocus)) {
+                onIntent(TrailerFeedIntent.OpenCast)
+            }
+        }
         FeedIconAction(if (inMyList) Icons.Default.Check else Icons.Default.Add, myListLabel, { focusedAction = FocusedAction.MY_LIST }) {
             onIntent(TrailerFeedIntent.ToggleMyList)
         }
@@ -89,6 +100,7 @@ fun FeedActionRow(
         }
         val focusedLabel = when (focusedAction) {
             FocusedAction.DETAILS -> detailsLabel
+            FocusedAction.CAST -> castLabel
             FocusedAction.MY_LIST -> myListLabel
             FocusedAction.NOT_INTERESTED -> notInterestedLabel
             null -> null
@@ -106,7 +118,24 @@ fun FeedActionRow(
     }
 }
 
-private enum class FocusedAction { DETAILS, MY_LIST, NOT_INTERESTED }
+private enum class FocusedAction { DETAILS, CAST, MY_LIST, NOT_INTERESTED }
+
+/** The Cast button's focus requester; focus goes back to it once [castOpen] turns false after being true. */
+@Composable
+private fun rememberCastFocusReturn(castOpen: Boolean): FocusRequester {
+    val castFocus = remember { FocusRequester() }
+    var castWasOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(castOpen) {
+        when {
+            castOpen -> castWasOpen = true
+            castWasOpen -> {
+                castWasOpen = false
+                castFocus.requestFocusAfterFrames()
+            }
+        }
+    }
+    return castFocus
+}
 
 private fun Modifier.feedActionFocus(onFocused: () -> Unit): Modifier = this
     .onFocusChanged { if (it.isFocused) onFocused() }
@@ -154,12 +183,13 @@ private fun FeedIconAction(
     icon: ImageVector,
     label: String,
     onFocused: () -> Unit,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val colors = NuvioTheme.colors
     IconButton(
         onClick = onClick,
-        modifier = Modifier
+        modifier = modifier
             .size(NuvioTheme.spacing.xxxl)
             .feedActionFocus(onFocused),
         scale = IconButtonDefaults.scale(focusedScale = FOCUSED_SCALE),
