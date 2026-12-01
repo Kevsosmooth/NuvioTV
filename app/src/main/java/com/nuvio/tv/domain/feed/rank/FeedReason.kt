@@ -19,6 +19,11 @@ sealed interface FeedReason {
             get() = "Because you watched $title"
     }
 
+    data class MoreLike(val title: String) : FeedReason {
+        override val englishText: String
+            get() = "More like $title"
+    }
+
     data object NewThisYear : FeedReason {
         override val englishText: String = "New this year"
     }
@@ -29,15 +34,17 @@ sealed interface FeedReason {
 
     companion object {
         /**
-         * Related titles name their seed. Otherwise the first of [watchedTitles] (most recent first)
-         * that shares this title's main genre, excluding the title itself; then "New this year" for
-         * a release in the current UTC year; else "Popular right now".
+         * Follow-up titles say "More like" their trailer; related titles name their seed. Otherwise
+         * the first of [watchedTitles] (most recent first) that shares this title's main genre,
+         * excluding the title itself; then "New this year" for a release in the current UTC year;
+         * else "Popular right now".
          */
         fun forCandidate(
             candidate: FeedCandidate,
             nowMs: Long,
             watchedTitles: List<FeedReasonTitle> = emptyList()
         ): FeedReason {
+            candidate.followUpOf?.takeIf(String::isNotBlank)?.let { return MoreLike(it) }
             candidate.seedName?.takeIf(String::isNotBlank)?.let { return BecauseYouWatched(it) }
             val mainGenre = candidate.mainGenre
             val match = mainGenre?.let { genre ->

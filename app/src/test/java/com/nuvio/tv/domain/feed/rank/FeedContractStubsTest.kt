@@ -23,21 +23,6 @@ class FeedContractStubsTest {
     }
 
     @Test
-    fun followUpStateNeverTriggersAndSignalsCarryNothing() {
-        val state = FeedFollowUpState()
-        val candidate = feedCandidate("a")
-        state.arm(candidate, listOf(feedCandidate("b")), listOf(candidate))
-        state.onShown(candidate)
-
-        assertEquals(FeedFollowUpTrigger.NONE, state.trigger(FeedEvent.Action(candidate, FeedActionKind.DETAILS)))
-        assertEquals(FeedFollowUpTrigger.NONE, state.trigger(FeedEvent.TrailerLeft(candidate, 1.0, 30_000L)))
-        val out = state.signals(visitStartMs = 42L)
-        assertEquals(42L, out.visitStartMs)
-        assertNull(out.followUp)
-        assertTrue(out.demotions.isEmpty())
-    }
-
-    @Test
     fun placementRulesPassEveryTitleWithNoBoostOrHistory() {
         val title = feedCandidate("c")
 
