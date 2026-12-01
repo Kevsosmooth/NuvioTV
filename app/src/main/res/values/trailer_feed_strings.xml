@@ -6,6 +6,7 @@
     <string name="trailer_feed_type_series">Series</string>
 
     <string name="trailer_feed_reason_because_watched">Because you watched %1$s</string>
+    <string name="trailer_feed_reason_more_like">More like %1$s</string>
     <string name="trailer_feed_reason_new_this_year">New this year</string>
     <string name="trailer_feed_reason_popular">Popular right now</string>
 
