@@ -12,9 +12,13 @@ data class FeedRankContext(
     val watchStates: Map<String, FeedWatchState> = emptyMap()
 )
 
-/** The score split into its recipe terms; [total] = taste + source + fresh + quality - seen + jitter. */
+/**
+ * The score split into its recipe terms; [total] = taste + affinity + source + fresh + quality -
+ * seen + jitter. [affinity] is the learned franchise, director and cast term ([FeedAffinityTerm]).
+ */
 data class FeedScoreBreakdown(
     val taste: Double,
+    val affinity: Double,
     val source: Double,
     val fresh: Double,
     val quality: Double,
@@ -22,7 +26,7 @@ data class FeedScoreBreakdown(
     val jitter: Double
 ) {
     val total: Double
-        get() = taste + source + fresh + quality - seen + jitter
+        get() = taste + affinity + source + fresh + quality - seen + jitter
 }
 
 class FeedScorer(
@@ -31,6 +35,7 @@ class FeedScorer(
     private val random: Random = Random.Default
 ) {
     private val weights = feedWeights.scoring
+    private val affinityTerm = FeedAffinityTerm(feedWeights)
 
     /** Hidden titles dropped, the rest scored and sorted best first (ties keep input order). */
     fun rank(candidates: List<FeedCandidate>, context: FeedRankContext): List<FeedScoredCandidate> {
@@ -47,6 +52,7 @@ class FeedScorer(
     fun breakdown(candidate: FeedCandidate, context: FeedRankContext, nowMs: Long = now()): FeedScoreBreakdown =
         FeedScoreBreakdown(
             taste = taste(candidate, context),
+            affinity = affinityTerm.of(candidate, context.profile.affinity),
             source = source(candidate),
             fresh = fresh(candidate, FeedTime.yearOf(nowMs)),
             quality = quality(candidate),
@@ -87,10 +93,22 @@ class FeedScorer(
     private fun quality(candidate: FeedCandidate): Double {
         val rating = candidate.rating?.toDouble()?.takeIf { it.isFinite() && it > 0.0 }
         val ratingTerm = rating
-            ?.let { (it - weights.qualityPivot) * weights.qualityPerPoint }
+            ?.let { (shrunkRating(it, candidate.voteCount) - weights.qualityPivot) * weights.qualityPerPoint }
             ?.coerceIn(weights.qualityMin, weights.qualityMax)
             ?: 0.0
         return ratingTerm + listRankTerm(candidate)
+    }
+
+    /**
+     * Bayesian average: [rating] pulled toward the pivot as if [FeedScoringWeights.qualityPriorVotes]
+     * votes sat at the pivot, so a 9.0 from a dozen votes counts barely above it. An unknown count
+     * uses [FeedScoringWeights.assumedVoteCount].
+     */
+    private fun shrunkRating(rating: Double, voteCount: Int?): Double {
+        val votes = (voteCount ?: weights.assumedVoteCount).coerceAtLeast(0).toDouble()
+        val prior = weights.qualityPriorVotes
+        if (votes + prior <= 0.0) return rating
+        return (votes * rating + prior * weights.qualityPivot) / (votes + prior)
     }
 
     /** Up to [FeedScoringWeights.listRankMax] for the top of its source list, 0 at the bottom. */

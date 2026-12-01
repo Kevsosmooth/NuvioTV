@@ -18,7 +18,8 @@ class FeedLearner(
     private val inheritedGenreScale = feedWeights.scoring.inheritedGenreScale
     private val typeAffinityClamp = feedWeights.scoring.typeAffinityClamp
     private val seenLearner = FeedSeenLearner(feedWeights, now)
-    private val affinityLearner = FeedAffinityLearner()
+    private val affinityWeights = feedWeights.affinity
+    private val affinityLearner = FeedAffinityLearner(feedWeights)
 
     fun apply(profile: FeedProfile, event: FeedEvent): FeedProfile {
         val learned = when (event) {
@@ -30,7 +31,10 @@ class FeedLearner(
         return affinityLearner.learn(learned, event)
     }
 
-    /** Learned weights x 0.5^(days since last decay / 45); call on feed open. */
+    /**
+     * Learned weights and affinity x 0.5^(days since last decay / 45); call on feed open. Affinity
+     * keys that fall below [FeedAffinityWeights.pruneBelow] are dropped.
+     */
     fun decay(profile: FeedProfile): FeedProfile {
         val nowMs = now()
         if (profile.lastDecayMs <= 0L) return profile.copy(lastDecayMs = nowMs)
@@ -39,6 +43,7 @@ class FeedLearner(
         return profile.copy(
             learnedGenreWeights = scaleAndPrune(profile.learnedGenreWeights, factor),
             typeAffinity = scaleAndPrune(profile.typeAffinity, factor),
+            affinity = scaleAndPrune(profile.affinity, factor, affinityWeights.pruneBelow),
             lastDecayMs = maxOf(profile.lastDecayMs, nowMs)
         )
     }
@@ -132,9 +137,13 @@ class FeedLearner(
 
     private fun clampLearned(value: Double): Double = value.coerceIn(-weights.learnedClamp, weights.learnedClamp)
 
-    private fun scaleAndPrune(values: Map<String, Double>, factor: Double): Map<String, Double> = values
+    private fun scaleAndPrune(
+        values: Map<String, Double>,
+        factor: Double,
+        pruneBelow: Double = PRUNE_BELOW
+    ): Map<String, Double> = values
         .mapValues { (_, value) -> value * factor }
-        .filterValues { abs(it) >= PRUNE_BELOW }
+        .filterValues { abs(it) >= pruneBelow }
 
     private companion object {
         const val PRUNE_BELOW = 1e-3

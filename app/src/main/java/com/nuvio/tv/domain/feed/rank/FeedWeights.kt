@@ -36,11 +36,15 @@ data class FeedScoringWeights(
     val sourceRelatedPerStrength: Double = 3.0,
     val sourceDiscoverGenre: Double = 1.5,
     val sourceDiscover: Double = 0.0,
-    val sourceTrending: Double = 0.0,
+    val sourceTrending: Double = 1.5,
     val sourceCatalog: Double = 0.0,
     val freshThisYear: Double = 1.5,
     val freshLastYear: Double = 0.75,
     val qualityPivot: Double = 6.5,
+    /** Bayesian shrink: a rating counts votes / (votes + this) of its distance from the pivot. */
+    val qualityPriorVotes: Double = 300.0,
+    /** Votes assumed for a rating whose source gives no count (add-on catalogs). */
+    val assumedVoteCount: Int = 500,
     val qualityPerPoint: Double = 0.5,
     val qualityMin: Double = -1.0,
     val qualityMax: Double = 1.25,
@@ -49,7 +53,7 @@ data class FeedScoringWeights(
     val seenHalfLifeDays: Double = 7.0,
     val finishedPenalty: Double = 4.0,
     val inProgressPenalty: Double = 1.0,
-    val jitterMax: Double = 1.5
+    val jitterMax: Double = 0.5
 )
 
 data class FeedLearningWeights(
@@ -58,7 +62,7 @@ data class FeedLearningWeights(
     val sideGenreMultiplier: Double = 0.3,
     val learnedClamp: Double = 10.0,
     val likeFraction: Double = 0.5,
-    val likeDelta: Double = 2.0,
+    val likeDelta: Double = 1.0,
     val loveFraction: Double = 0.9,
     val loveDelta: Double = 2.5,
     val skipMs: Long = 4_000L,

@@ -59,6 +59,7 @@ class FeedScorerTest {
         assertEquals(4.0, sourceOf(FeedSourceKind.MY_LIST), 1e-9)
         assertEquals(1.5, sourceOf(FeedSourceKind.RELATED_TRAKT, strength = 0.5), 1e-9)
         assertEquals(3.0, sourceOf(FeedSourceKind.RELATED_TMDB, strength = 1.0), 1e-9)
+        assertEquals(1.5, sourceOf(FeedSourceKind.TMDB_TRENDING), 1e-9)
         assertEquals(1.5, sourceOf(FeedSourceKind.TMDB_DISCOVER_GENRE), 1e-9)
         assertEquals(0.0, sourceOf(FeedSourceKind.TMDB_DISCOVER), 1e-9)
         assertEquals(0.0, sourceOf(FeedSourceKind.ADDON_CATALOG), 1e-9)
@@ -74,17 +75,41 @@ class FeedScorerTest {
     }
 
     @Test
-    fun `quality scales rating around 6_5 with clamps and adds list rank`() {
+    fun `quality shrinks the rating toward 6_5 by its vote count, then clamps and adds list rank`() {
         val ctx = context()
-        fun qualityOf(rating: Float?, rank: Int = 0, size: Int = 0) =
-            scorer.breakdown(feedCandidate("a", rating = rating, sourceRank = rank, sourceSize = size), ctx).quality
+        fun qualityOf(rating: Float?, votes: Int? = null, rank: Int = 0, size: Int = 0) = scorer.breakdown(
+            feedCandidate("a", rating = rating, sourceRank = rank, sourceSize = size).copy(voteCount = votes),
+            ctx
+        ).quality
 
-        assertEquals(0.75, qualityOf(8.0f), 1e-6)
-        assertEquals(1.25, qualityOf(9.8f), 1e-6)
-        assertEquals(-1.0, qualityOf(2.0f), 1e-6)
+        assertEquals(0.375, qualityOf(8.0f, votes = 300), 1e-6)
+        assertEquals(0.0, qualityOf(8.0f, votes = 0), 1e-6)
+        assertEquals(1.5 * 0.5 * 500 / 800, qualityOf(8.0f), 1e-6)
+        assertEquals(1.25, qualityOf(9.8f, votes = 100_000), 1e-6)
+        assertEquals(-1.0, qualityOf(2.0f, votes = 100_000), 1e-6)
         assertEquals(0.0, qualityOf(null), 1e-6)
         assertEquals(0.5, qualityOf(null, rank = 0, size = 10), 1e-6)
         assertEquals(0.25, qualityOf(null, rank = 5, size = 10), 1e-6)
+    }
+
+    @Test
+    fun `a 9_0 from 12 votes scores below a 7_8 from 5000`() {
+        val ctx = context()
+        fun qualityOf(rating: Float, votes: Int) =
+            scorer.breakdown(feedCandidate("a", rating = rating).copy(voteCount = votes), ctx).quality
+
+        assertTrue(qualityOf(9.0f, 12) < qualityOf(7.8f, 5_000))
+    }
+
+    @Test
+    fun `affinity term joins the breakdown and the total`() {
+        val ctx = context(profile = FeedProfile(affinity = mapOf("d:jane roe" to 2.0, "f:saga" to 1.0)))
+        val candidate = feedCandidate("a", year = null).copy(directors = listOf("Jane  Roe"), franchise = "saga")
+
+        val breakdown = scorer.breakdown(candidate, ctx)
+
+        assertEquals(0.8 * 2.0 + 1.0, breakdown.affinity, 1e-9)
+        assertEquals(breakdown.affinity, breakdown.total, 1e-9)
     }
 
     @Test
@@ -112,13 +137,13 @@ class FeedScorerTest {
     }
 
     @Test
-    fun `jitter stays in 0 to 1_5 and repeats for the same seed`() {
+    fun `jitter stays in 0 to 0_5 and repeats for the same seed`() {
         val candidates = (1..50).map { feedCandidate("t$it") }
         val first = FeedScorer(now = { FEED_TEST_NOW }, random = Random(42)).rank(candidates, context())
         val second = FeedScorer(now = { FEED_TEST_NOW }, random = Random(42)).rank(candidates, context())
 
         assertEquals(first, second)
-        assertTrue(first.all { it.score >= 0.0 && it.score < 1.5 })
+        assertTrue(first.all { it.score >= 0.0 && it.score < 0.5 })
         assertTrue(first.map { it.score }.distinct().size > 1)
     }
 
@@ -142,8 +167,16 @@ class FeedScorerTest {
     }
 
     @Test
-    fun `total is taste plus source plus fresh plus quality minus seen plus jitter`() {
-        val breakdown = FeedScoreBreakdown(taste = 2.0, source = 4.0, fresh = 1.5, quality = 0.5, seen = 3.0, jitter = 1.0)
-        assertEquals(6.0, breakdown.total, 1e-9)
+    fun `total is taste plus affinity plus source plus fresh plus quality minus seen plus jitter`() {
+        val breakdown = FeedScoreBreakdown(
+            taste = 2.0,
+            affinity = 0.5,
+            source = 4.0,
+            fresh = 1.5,
+            quality = 0.5,
+            seen = 3.0,
+            jitter = 1.0
+        )
+        assertEquals(6.5, breakdown.total, 1e-9)
     }
 }
