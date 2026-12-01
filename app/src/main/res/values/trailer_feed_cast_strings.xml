@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="trailer_feed_action_cast">Cast</string>
+    <string name="trailer_feed_cast_title">Cast</string>
+    <string name="trailer_feed_cast_directed_by">Directed by %1$s</string>
+    <string name="trailer_feed_cast_card_with_role">%1$s, %2$s</string>
+</resources>

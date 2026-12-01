@@ -57,10 +57,12 @@ fun FeedInfoPanel(
     item: FeedItem,
     showActions: Boolean,
     inMyList: Boolean,
+    castOpen: Boolean,
     onIntent: (TrailerFeedIntent) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val meta = item.meta
+    val hasCast = remember(meta) { feedCastOf(meta).hasPeople }
     val shadow = feedTextShadow()
     Column(
         modifier = modifier
@@ -92,7 +94,9 @@ fun FeedInfoPanel(
             FeedActionRow(
                 inMyList = inMyList,
                 onIntent = onIntent,
-                modifier = Modifier.padding(top = NuvioTheme.spacing.lg)
+                modifier = Modifier.padding(top = NuvioTheme.spacing.lg),
+                hasCast = hasCast,
+                castOpen = castOpen
             )
         }
     }

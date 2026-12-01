@@ -2,6 +2,7 @@ package com.nuvio.tv.ui.screens.trailerfeed
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FeedKeyMapperTest {
@@ -70,8 +71,38 @@ class FeedKeyMapperTest {
     }
 
     @Test
+    fun castModeClosesOnUpAndWalksTheCards() {
+        assertEquals(send(TrailerFeedIntent.CloseCast), mapper.map(down(FeedKey.UP), FeedMode.CAST))
+        assertEquals(FeedKeyAction.Consume, mapper.map(down(FeedKey.UP, repeat = 1), FeedMode.CAST))
+        assertEquals(FeedKeyAction.Consume, mapper.map(up(FeedKey.UP), FeedMode.CAST))
+        assertEquals(FeedKeyAction.MoveFocus(right = false), mapper.map(down(FeedKey.LEFT), FeedMode.CAST))
+        assertEquals(FeedKeyAction.MoveFocus(right = true), mapper.map(down(FeedKey.RIGHT, repeat = 2), FeedMode.CAST))
+        assertEquals(FeedKeyAction.Consume, mapper.map(up(FeedKey.RIGHT), FeedMode.CAST))
+        assertEquals(FeedKeyAction.Consume, mapper.map(down(FeedKey.DOWN), FeedMode.CAST))
+        assertEquals(FeedKeyAction.Consume, mapper.map(down(FeedKey.MENU), FeedMode.CAST))
+    }
+
+    @Test
+    fun castModeNeverSeeksOrMovesTheFeed() {
+        FeedKey.entries.forEach { key ->
+            listOf(down(key), down(key, repeat = 1), up(key)).forEach { event ->
+                val action = mapper.map(event, FeedMode.CAST)
+                val intent = (action as? FeedKeyAction.Send)?.intent
+                assertTrue(key.name, intent == null || intent == TrailerFeedIntent.CloseCast)
+            }
+        }
+    }
+
+    @Test
+    fun okReachesTheFocusedCardInCastMode() {
+        assertEquals(FeedKeyAction.PassThrough, mapper.map(down(FeedKey.OK), FeedMode.CAST))
+        assertEquals(FeedKeyAction.PassThrough, mapper.map(up(FeedKey.OK), FeedMode.CAST))
+    }
+
+    @Test
     fun backClosesButtonsButFallsThroughWhileWatching() {
         assertEquals(TrailerFeedIntent.CloseButtons, FeedKeyMapper.backIntent(FeedMode.BUTTONS))
+        assertEquals(TrailerFeedIntent.CloseCast, FeedKeyMapper.backIntent(FeedMode.CAST))
         assertNull(FeedKeyMapper.backIntent(FeedMode.WATCH))
     }
 }

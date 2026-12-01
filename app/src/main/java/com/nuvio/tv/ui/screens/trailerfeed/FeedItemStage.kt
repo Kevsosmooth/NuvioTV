@@ -134,6 +134,12 @@ private fun BoxScope.FeedSlotInfo(
             .padding(start = NuvioTheme.spacing.xxxl, bottom = InfoPanelBottom)
             .width(InfoPanelWidth)
     ) {
-        FeedInfoPanel(item = item, showActions = showActions, inMyList = state.inMyList, onIntent = onIntent)
+        FeedInfoPanel(
+            item = item,
+            showActions = showActions,
+            inMyList = state.inMyList,
+            castOpen = state.mode == FeedMode.CAST,
+            onIntent = onIntent
+        )
     }
 }

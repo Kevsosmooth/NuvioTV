@@ -28,7 +28,8 @@ sealed interface FeedKeyAction {
 /**
  * Pure remote-key rules for the feed. Watching: Down/Up next/previous, OK toggles play, a long OK or
  * Menu opens the buttons, Left/Right seek 10 s; every mapped key is consumed. Buttons: Up/Down are
- * consumed, Left/Right move along the row, OK reaches the focused button. Back is not mapped here
+ * consumed, Left/Right move along the row, OK reaches the focused button. Cast: Up closes the
+ * panel, Left/Right move along the cards. Back is not mapped here
  * (see [backIntent]). An OK press that starts while watching is owned by the mapper until its
  * key-up, so the button that takes focus after a long press never sees that press.
  */
@@ -39,6 +40,7 @@ class FeedKeyMapper {
     fun map(event: FeedKeyEvent, mode: FeedMode): FeedKeyAction = when {
         event.key == FeedKey.OK -> mapOk(event, mode)
         mode == FeedMode.WATCH -> mapWatch(event)
+        mode == FeedMode.CAST -> mapCast(event)
         else -> mapButtons(event)
     }
 
@@ -81,6 +83,16 @@ class FeedKeyMapper {
             if (event.down) FeedKeyAction.MoveFocus(right = event.key == FeedKey.RIGHT) else FeedKeyAction.Consume
         FeedKey.MENU ->
             if (event.down && event.repeatCount == 0) FeedKeyAction.Send(TrailerFeedIntent.CloseButtons) else FeedKeyAction.Consume
+        FeedKey.OK, FeedKey.OTHER -> FeedKeyAction.PassThrough
+    }
+
+    /** Cast panel: Up closes it like Back; Left/Right walk the cards (never the sidebar); Down and Menu do nothing. */
+    private fun mapCast(event: FeedKeyEvent): FeedKeyAction = when (event.key) {
+        FeedKey.UP ->
+            if (event.down && event.repeatCount == 0) FeedKeyAction.Send(TrailerFeedIntent.CloseCast) else FeedKeyAction.Consume
+        FeedKey.LEFT, FeedKey.RIGHT ->
+            if (event.down) FeedKeyAction.MoveFocus(right = event.key == FeedKey.RIGHT) else FeedKeyAction.Consume
+        FeedKey.DOWN, FeedKey.MENU -> FeedKeyAction.Consume
         FeedKey.OK, FeedKey.OTHER -> FeedKeyAction.PassThrough
     }
 
