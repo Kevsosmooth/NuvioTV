@@ -1552,6 +1552,7 @@ private fun LegacySidebarScaffold(
         if (longPressBackHeld.value) return@BackHandler
         onExitApp()
     }
+    com.nuvio.tv.ui.navigation.RootMenuRequestEffect(showSidebar) { pendingSidebarFocusRequest = true; drawerState.setValue(DrawerValue.Open) }
 
     LaunchedEffect(drawerState.currentValue, pendingContentFocusTransfer) {
         if (!pendingContentFocusTransfer || drawerState.currentValue != DrawerValue.Closed) {
@@ -2007,8 +2008,7 @@ private fun ModernSidebarScaffold(
         sidebarCollapsePending = false
     }
 
-    // Auto-collapse the expanded sidebar after a short period of inactivity.
-    // The timer resets every time focus moves between drawer items, so the
+    com.nuvio.tv.ui.navigation.RootMenuRequestEffect(showSidebar) { isSidebarExpanded = true; sidebarCollapsePending = false; pendingSidebarFocusRequest = true }
 
     // Auto-collapse the floating pill back to icon-only when the user reveals
     // its label (DPAD UP from content) and then leaves it idle. The DPAD DOWN

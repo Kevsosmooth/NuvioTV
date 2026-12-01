@@ -271,10 +271,12 @@ class TrailerFeedViewModel @Inject constructor(
         trips.trySend(FeedDetailTrip(item.meta.id, item.meta.apiType, playOnLoad))
     }
 
+    /** Back to watching at once (the toast confirms when the write lands), like Not interested. */
     private fun toggleMyList() {
         val item = _uiState.value.item ?: return
         if (myListPending) return
         myListPending = true
+        setMode(FeedMode.WATCH)
         val wasInMyList = _uiState.value.inMyList
         viewModelScope.launch {
             val toast = library.toggle(item, wasInMyList)

@@ -166,8 +166,10 @@ class TrailerFeedViewModelLifecycleTest {
     fun myListAddTeachesTheFeedAndRemoveDoesNot() = runTest {
         val viewModel = harness.start(this)
         val entry = slot<LibraryEntryInput>()
+        viewModel.onIntent(TrailerFeedIntent.OpenButtons)
 
         viewModel.onIntent(TrailerFeedIntent.ToggleMyList)
+        assertEquals(FeedMode.WATCH, viewModel.uiState.value.mode)
         runCurrent()
         coVerify { harness.repository.toggleDefault(capture(entry), any()) }
         assertEquals("tt0", entry.captured.itemId)
