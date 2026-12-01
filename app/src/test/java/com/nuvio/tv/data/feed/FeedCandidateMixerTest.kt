@@ -21,6 +21,7 @@ class FeedCandidateMixerTest {
         fakeFeedSource(FeedSourceKind.RELATED_TMDB, "tmdbrel", plenty),
         fakeFeedSource(FeedSourceKind.RELATED_TRAKT, "trakt", plenty),
         fakeFeedSource(FeedSourceKind.RELATED_SIMKL, "simkl", plenty),
+        fakeFeedSource(FeedSourceKind.TMDB_TRENDING, "trend", plenty),
         fakeFeedSource(FeedSourceKind.TMDB_DISCOVER, "disc", plenty),
         fakeFeedSource(FeedSourceKind.ADDON_CATALOG, "cat", plenty)
     )
@@ -44,21 +45,29 @@ class FeedCandidateMixerTest {
     ): List<FeedCandidate> = FeedCandidateMixer(sources).mix(plan(tier, preference), request)
 
     @Test
-    fun `tier A is discover 12 and catalog 18`() = runTest {
+    fun `tier A is trending 3, discover 9 and catalog 18`() = runTest {
         val page = mix(allSources(), FeedTier.A_COLD)
 
-        assertEquals(mapOf(FeedSourceKind.TMDB_DISCOVER to 12, FeedSourceKind.ADDON_CATALOG to 18), page.countsBySource())
+        assertEquals(
+            mapOf(
+                FeedSourceKind.TMDB_TRENDING to 3,
+                FeedSourceKind.TMDB_DISCOVER to 9,
+                FeedSourceKind.ADDON_CATALOG to 18
+            ),
+            page.countsBySource()
+        )
     }
 
     @Test
-    fun `tier B mixes TMDB related 11, list 4, discover 6, catalog 9`() = runTest {
+    fun `tier B mixes TMDB related 11, list 4, trending 3, discover 3, catalog 9`() = runTest {
         val page = mix(allSources(), FeedTier.B_LOCAL)
 
         assertEquals(
             mapOf(
                 FeedSourceKind.RELATED_TMDB to 11,
                 FeedSourceKind.MY_LIST to 4,
-                FeedSourceKind.TMDB_DISCOVER to 6,
+                FeedSourceKind.TMDB_TRENDING to 3,
+                FeedSourceKind.TMDB_DISCOVER to 3,
                 FeedSourceKind.ADDON_CATALOG to 9
             ),
             page.countsBySource()
@@ -130,7 +139,8 @@ class FeedCandidateMixerTest {
 
         assertEquals(30, page.size)
         assertEquals(14, page.countsBySource()[FeedSourceKind.RELATED_TMDB])
-        assertEquals(6, page.countsBySource()[FeedSourceKind.TMDB_DISCOVER])
+        assertEquals(3, page.countsBySource()[FeedSourceKind.TMDB_TRENDING])
+        assertEquals(3, page.countsBySource()[FeedSourceKind.TMDB_DISCOVER])
         assertEquals(9, page.countsBySource()[FeedSourceKind.ADDON_CATALOG])
     }
 
@@ -141,7 +151,41 @@ class FeedCandidateMixerTest {
         val page = mix(sources, FeedTier.A_COLD)
 
         assertEquals(4, page.countsBySource()[FeedSourceKind.TMDB_DISCOVER_GENRE])
-        assertEquals(8, page.countsBySource()[FeedSourceKind.TMDB_DISCOVER])
+        assertEquals(5, page.countsBySource()[FeedSourceKind.TMDB_DISCOVER])
+    }
+
+    @Test
+    fun `every tier gives trending 3 slots`() = runTest {
+        FeedTier.entries.forEach { tier ->
+            val page = mix(allSources(), tier)
+
+            assertEquals("tier $tier", 3, page.countsBySource()[FeedSourceKind.TMDB_TRENDING])
+            assertEquals("tier $tier", 30, page.size)
+        }
+    }
+
+    @Test
+    fun `trending slots left empty go to discover`() = runTest {
+        val noTrending = allSources().filterNot { it.kind == FeedSourceKind.TMDB_TRENDING }.toSet()
+
+        val page = mix(noTrending, FeedTier.A_COLD)
+
+        assertEquals(mapOf(FeedSourceKind.TMDB_DISCOVER to 12, FeedSourceKind.ADDON_CATALOG to 18), page.countsBySource())
+    }
+
+    @Test
+    fun `a trending title also found by discover keeps the trending copy`() = runTest {
+        val trending = feedCandidate("tmdb:5", source = FeedSourceKind.TMDB_TRENDING)
+        val discover = feedCandidate("tmdb:5", source = FeedSourceKind.TMDB_DISCOVER)
+        val sources = setOf(
+            fakeFeedSourceOf(FeedSourceKind.TMDB_TRENDING, listOf(trending)),
+            fakeFeedSourceOf(FeedSourceKind.TMDB_DISCOVER, listOf(discover), honoursExclude = false),
+            fakeFeedSource(FeedSourceKind.ADDON_CATALOG, "cat", plenty)
+        )
+
+        val page = mix(sources, FeedTier.A_COLD)
+
+        assertEquals(listOf(FeedSourceKind.TMDB_TRENDING), page.filter { "tmdb:5" in it.ids }.map { it.source })
     }
 
     @Test
@@ -234,7 +278,8 @@ class FeedCandidateMixerTest {
     private fun trackerMix(related: FeedSourceKind) = mapOf(
         related to 14,
         FeedSourceKind.MY_LIST to 4,
-        FeedSourceKind.TMDB_DISCOVER to 5,
+        FeedSourceKind.TMDB_TRENDING to 3,
+        FeedSourceKind.TMDB_DISCOVER to 2,
         FeedSourceKind.ADDON_CATALOG to 7
     )
 }

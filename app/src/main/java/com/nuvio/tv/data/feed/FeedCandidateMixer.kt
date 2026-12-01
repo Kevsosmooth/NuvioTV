@@ -29,7 +29,7 @@ data class FeedMixRequest(
     val watchedMode: FeedWatchedMode = FeedWatchedMode.DEFAULT
 )
 
-private enum class MixBucket { MY_LIST, RELATED, DISCOVER, CATALOG }
+private enum class MixBucket { MY_LIST, RELATED, TRENDING, DISCOVER, CATALOG }
 
 /**
  * Builds the candidate pool of one feed page from every bound source, by the tier quotas. Quotas are
@@ -67,13 +67,15 @@ class FeedCandidateMixer @Inject constructor(
     private fun quotaOf(tier: FeedTier, bucket: MixBucket): Int = when (bucket) {
         MixBucket.MY_LIST -> tier.myList
         MixBucket.RELATED -> tier.related
+        MixBucket.TRENDING -> tier.trending
         MixBucket.DISCOVER -> tier.discover
         MixBucket.CATALOG -> tier.catalog
     }
 
     /**
      * Related takes the first provider in the plan order that returns anything; discover fills from
-     * genre discover first, then plain discover; the other buckets have one kind each.
+     * genre discover first, then plain discover; the other buckets have one kind each. Trending
+     * slots left empty spill on as a shortfall like any other.
      */
     private suspend fun load(
         bucket: MixBucket,
@@ -85,6 +87,7 @@ class FeedCandidateMixer @Inject constructor(
         val kinds = when (bucket) {
             MixBucket.MY_LIST -> listOf(FeedSourceKind.MY_LIST)
             MixBucket.RELATED -> plan.relatedOrder
+            MixBucket.TRENDING -> listOf(FeedSourceKind.TMDB_TRENDING)
             MixBucket.DISCOVER -> listOf(FeedSourceKind.TMDB_DISCOVER_GENRE, FeedSourceKind.TMDB_DISCOVER)
             MixBucket.CATALOG -> listOf(FeedSourceKind.ADDON_CATALOG)
         }
@@ -149,7 +152,8 @@ class FeedCandidateMixer @Inject constructor(
 
     private companion object {
         /** Strongest source first, so an alias merge keeps the stronger copy in place. */
-        val FILL_ORDER = listOf(MixBucket.MY_LIST, MixBucket.RELATED, MixBucket.DISCOVER, MixBucket.CATALOG)
+        val FILL_ORDER =
+            listOf(MixBucket.MY_LIST, MixBucket.RELATED, MixBucket.TRENDING, MixBucket.DISCOVER, MixBucket.CATALOG)
         val SPILL_ORDER = listOf(MixBucket.RELATED, MixBucket.DISCOVER, MixBucket.CATALOG)
     }
 }

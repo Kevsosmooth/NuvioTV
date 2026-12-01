@@ -160,6 +160,7 @@ private fun TmdbRecommendationResult.toFeedPreview(seedMedia: TmdbFeedMedia): Me
         releaseInfo = date?.take(4),
         imdbRating = voteAverage?.takeIf { (voteCount ?: 0) >= MIN_RATING_VOTES }?.toFloat(),
         genres = TmdbGenreNames.namesOf(genreIds, media),
-        released = date
+        released = date,
+        voteCount = voteCount
     )
 }

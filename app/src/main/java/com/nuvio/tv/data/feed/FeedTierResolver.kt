@@ -11,27 +11,31 @@ import javax.inject.Singleton
 
 /**
  * Candidate mix of one feed page of 30, per the recipe table. Every number is a cap: a source that
- * falls short spills its slots related -> discover -> catalog.
+ * falls short spills its slots related -> discover -> catalog. Every tier takes [TRENDING_SLOTS]
+ * trending slots out of what used to be its discover quota.
  */
-enum class FeedTier(val related: Int, val myList: Int, val discover: Int, val catalog: Int) {
+enum class FeedTier(val related: Int, val myList: Int, val trending: Int, val discover: Int, val catalog: Int) {
     /** Cold: no local history, no tracker. */
-    A_COLD(related = 0, myList = 0, discover = 12, catalog = 18),
+    A_COLD(related = 0, myList = 0, trending = TRENDING_SLOTS, discover = 9, catalog = 18),
 
     /** Local history only: related from TMDB. */
-    B_LOCAL(related = 11, myList = 4, discover = 6, catalog = 9),
+    B_LOCAL(related = 11, myList = 4, trending = TRENDING_SLOTS, discover = 3, catalog = 9),
 
     /** Trakt connected. */
-    C_TRAKT(related = 14, myList = 4, discover = 5, catalog = 7),
+    C_TRAKT(related = 14, myList = 4, trending = TRENDING_SLOTS, discover = 2, catalog = 7),
 
     /** Simkl connected. */
-    D_SIMKL(related = 14, myList = 4, discover = 5, catalog = 7),
+    D_SIMKL(related = 14, myList = 4, trending = TRENDING_SLOTS, discover = 2, catalog = 7),
 
     /** Trakt and Simkl both connected. */
-    E_BOTH(related = 14, myList = 4, discover = 5, catalog = 7);
+    E_BOTH(related = 14, myList = 4, trending = TRENDING_SLOTS, discover = 2, catalog = 7);
 
     val total: Int
-        get() = related + myList + discover + catalog
+        get() = related + myList + trending + discover + catalog
 }
+
+/** Slots of one page given to TMDB's weekly trending list in every tier. */
+const val TRENDING_SLOTS = 3
 
 /**
  * The tier of a feed session plus the related providers to try, best first; the mixer moves to the

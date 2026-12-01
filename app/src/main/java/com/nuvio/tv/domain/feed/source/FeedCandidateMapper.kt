@@ -1,6 +1,7 @@
 package com.nuvio.tv.domain.feed.source
 
 import com.nuvio.tv.domain.feed.rank.FeedCandidate
+import com.nuvio.tv.domain.feed.rank.FeedFranchise
 import com.nuvio.tv.domain.feed.rank.FeedGenreNormalizer
 import com.nuvio.tv.domain.feed.rank.FeedSourceKind
 import com.nuvio.tv.domain.feed.rank.feedAliasesOf
@@ -13,7 +14,9 @@ object FeedCandidateMapper {
     /**
      * [sourceRank] is the 0-based position in a source list of [sourceSize]. For related items pass
      * the [seed]: it names the reason line, sets the seed strength and, when the item carries no
-     * genres of its own, lends its genres (marked inherited, counted at half strength).
+     * genres of its own, lends its genres (marked inherited, counted at half strength). Known facts
+     * ride along: vote count, directors and the franchise key of the name; the cast is not on a
+     * preview, so it stays empty until the resolver loads the full Meta.
      */
     fun fromMetaPreview(
         item: MetaPreview,
@@ -38,7 +41,10 @@ object FeedCandidateMapper {
             seedName = seed?.meta?.name,
             seedStrength = seed?.strength ?: 0.0,
             hasTrailerIds = hasTrailerIds(item),
-            genresInherited = ownGenres.isEmpty() && seedGenres.isNotEmpty()
+            genresInherited = ownGenres.isEmpty() && seedGenres.isNotEmpty(),
+            voteCount = item.voteCount,
+            directors = item.director.map(String::trim).filter(String::isNotEmpty),
+            franchise = FeedFranchise.keyOf(item.name)
         )
     }
 

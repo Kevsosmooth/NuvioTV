@@ -119,6 +119,14 @@ interface TmdbApi {
         @Query("page") page: Int = 1
     ): Response<TmdbRecommendationsResponse>
 
+    @GET("trending/{media_type}/week")
+    suspend fun getTrendingWeek(
+        @Path("media_type") mediaType: String,
+        @Query("api_key") apiKey: String,
+        @Query("language") language: String? = null,
+        @Query("page") page: Int = 1
+    ): Response<TmdbDiscoverResponse>
+
     @GET("collection/{collection_id}")
     suspend fun getCollectionDetails(
         @Path("collection_id") collectionId: Int,
