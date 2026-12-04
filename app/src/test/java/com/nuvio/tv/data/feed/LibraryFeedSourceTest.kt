@@ -24,6 +24,7 @@ class LibraryFeedSourceTest {
         val progressRepository = mockk<WatchProgressRepository> {
             every { allProgress } returns flowOf(progress)
             every { observeWatchedMovieIds() } returns flowOf(finishedIds)
+            every { watchedItems } returns flowOf(emptyList())
         }
         return LibraryFeedSource(libraryRepository, progressRepository)
     }

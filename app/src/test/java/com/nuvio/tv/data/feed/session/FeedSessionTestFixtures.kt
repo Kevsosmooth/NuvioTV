@@ -246,6 +246,8 @@ class FeedSessionHarness(
     private val repository = mockk<WatchProgressRepository> {
         every { allProgress } returns progress
         every { observeWatchedMovieIds() } returns finishedIds
+        every { watchedItems } returns MutableStateFlow(emptyList())
+        coEvery { getShowIdSiblings() } returns emptyMap()
     }
     private val settingsStore = mockk<TrailerSettingsDataStore> {
         every { settings } returns this@FeedSessionHarness.settings
