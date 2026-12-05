@@ -3,6 +3,7 @@ package com.nuvio.tv.domain.feed.source
 import com.nuvio.tv.domain.feed.feedCandidate
 import com.nuvio.tv.domain.feed.rank.FeedWatchState
 import com.nuvio.tv.domain.model.WatchProgress
+import com.nuvio.tv.domain.model.WatchedItem
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -78,5 +79,60 @@ class FeedWatchedFilterTest {
     @Test
     fun `show all keeps everything`() {
         assertEquals(listOf("a", "b", "c", "tmdb:5", "d"), shown(FeedWatchedMode.SHOW_ALL))
+    }
+
+    private fun watched(contentId: String, contentType: String, episode: Int? = null) = WatchedItem(
+        contentId = contentId,
+        contentType = contentType,
+        title = contentId,
+        season = episode?.let { 1 },
+        episode = episode,
+        watchedAt = 1L
+    )
+
+    @Test
+    fun `watch history marks a watched episode started and a watched movie finished`() {
+        val history = FeedWatchedFilter.watchStates(
+            allProgress = emptyList(),
+            finishedIds = emptySet(),
+            watchedItems = listOf(watched("TT10", "series", episode = 3), watched("tt11", "movie"))
+        )
+
+        assertEquals(
+            mapOf("tt10" to FeedWatchState.IN_PROGRESS, "tt11" to FeedWatchState.FINISHED),
+            history
+        )
+    }
+
+    @Test
+    fun `a sibling tmdb id gets the state of the watched imdb id`() {
+        val widened = FeedWatchedFilter.watchStates(
+            allProgress = emptyList(),
+            finishedIds = emptySet(),
+            watchedItems = listOf(watched("tt10", "series", episode = 1)),
+            siblings = mapOf("tt10" to setOf("tmdb:99"))
+        )
+
+        assertEquals(
+            mapOf("tt10" to FeedWatchState.IN_PROGRESS, "tmdb:99" to FeedWatchState.IN_PROGRESS),
+            widened
+        )
+        assertEquals(
+            emptyList<Set<String>>(),
+            FeedWatchedFilter.apply(listOf(feedCandidate("tmdb:99")), widened, FeedWatchedMode.DEFAULT).map { it.ids }
+        )
+    }
+
+    @Test
+    fun `a sibling keeps its own stronger state`() {
+        val widened = FeedWatchedFilter.watchStates(
+            allProgress = emptyList(),
+            finishedIds = setOf("tmdb:99"),
+            watchedItems = listOf(watched("tt10", "series", episode = 1)),
+            siblings = mapOf("tt10" to setOf("tmdb:99"))
+        )
+
+        assertEquals(FeedWatchState.FINISHED, widened["tmdb:99"])
+        assertEquals(FeedWatchState.IN_PROGRESS, widened["tt10"])
     }
 }

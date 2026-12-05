@@ -33,7 +33,8 @@ class LibraryFeedSource @Inject constructor(
         if (entries.isEmpty()) return emptyList()
         val states = FeedWatchedFilter.watchStates(
             allProgress = watchProgressRepository.allProgress.first(),
-            finishedIds = watchProgressRepository.observeWatchedMovieIds().first()
+            finishedIds = watchProgressRepository.observeWatchedMovieIds().first(),
+            watchedItems = watchProgressRepository.watchedItems.first()
         )
         return entries
             .mapIndexed { index, entry -> entry.toCandidate(index, entries.size) }
