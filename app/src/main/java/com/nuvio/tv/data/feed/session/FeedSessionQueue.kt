@@ -61,7 +61,7 @@ internal class FeedSessionQueue(
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private val seenKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val followUps = FeedQueueFollowUps(
-        engine, pool, mutex, { pageRequestLocked(cell.value.items) }, { replanLocked(keepAll = false) }, ::wakeUp
+        engine, pool, mutex, { offerRequestLocked(cell.value.items) }, { replanLocked(keepAll = false) }, ::wakeUp
     )
     private val place = FeedQueuePlace(restore, scope, ::onShown, ::savedCandidates)
 
@@ -262,9 +262,12 @@ internal class FeedSessionQueue(
             droppedIds += candidate.ids
             return false
         }
+        // A lookup cached before a follow-up tagged this title still holds the untagged candidate.
+        val labelled = item.candidate.copy(followUpOf = candidate.followUpOf ?: item.candidate.followUpOf)
         val decorated = item.copy(
-            reason = FeedReason.forCandidate(item.candidate, now(), pool.reasonTitles),
-            badge = FeedWatchBadgeMapper.badgeFor(item.candidate, item.meta, watch)
+            candidate = labelled,
+            reason = FeedReason.forCandidate(labelled, now(), pool.reasonTitles),
+            badge = FeedWatchBadgeMapper.badgeFor(labelled, item.meta, watch)
         )
         val resume = resumeAtMs?.let { FeedResumePoint(item.key, it) }
         cell.update { state ->
@@ -365,6 +368,9 @@ internal class FeedSessionQueue(
 
     private fun pageRequestLocked(items: List<FeedItem>): FeedMixRequest =
         pool.nextPageRequest(learning.profile, watch, blockedIds(items))
+
+    private fun offerRequestLocked(items: List<FeedItem>): FeedMixRequest =
+        pool.offerRequest(learning.profile, watch, blockedIds(items))
 
     private fun blockedIds(items: List<FeedItem>): Set<String> =
         items.flatMapTo(HashSet()) { it.candidate.ids } + droppedIds + removedIds + restoredIds

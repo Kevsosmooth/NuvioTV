@@ -110,6 +110,24 @@ class FeedSessionHooksTest {
     }
 
     @Test
+    fun `an offer tags pool titles with the latest follow-up anchor`() = runTest {
+        val pool = feedTestPool(catalogSource(catalog), FeedSessionClock({ FEED_TEST_NOW }, Random(1)))
+        pool.start(emptyList(), FeedProfile())
+        pool.merge(catalog.take(5))
+        val watch = FeedWatchSnapshot()
+
+        assertTrue(pool.nextPageRequest(FeedProfile(), watch, emptySet()).queuedIds.containsAll(catalog[2].ids))
+        assertFalse(pool.offerRequest(FeedProfile(), watch, emptySet()).queuedIds.any(catalog[2].ids::contains))
+
+        pool.offer(listOf(catalog[2].copy(followUpOf = "First", sourceRank = 99)))
+        pool.offer(listOf(catalog[2].copy(followUpOf = "Second")))
+
+        assertEquals(5, pool.candidates().size)
+        assertEquals(catalog[2].copy(followUpOf = "Second"), pool.candidates()[2])
+        assertEquals(catalog.take(5).filterIndexed { i, _ -> i != 2 }, pool.candidates().filterIndexed { i, _ -> i != 2 })
+    }
+
+    @Test
     fun `a plan short of fresh titles pages to catch up at most three times`() = runTest {
         val baseline = PagingSource(feedTestCatalog("p", 400, listOf("action", "comedy", "drama")))
         opened(FeedSessionHarness(backgroundScope, setOf(baseline)))
