@@ -109,6 +109,13 @@ class FeedSessionPool internal constructor(
 
     /** The next page's inputs; read under the queue lock, then passed to [fetchPage]. */
     fun nextPageRequest(profile: FeedProfile, watch: FeedWatchSnapshot, queuedIds: Set<String>): FeedMixRequest =
+        offerRequest(profile, watch, queuedIds).copy(queuedIds = queuedIds + aliasesOf(candidates))
+
+    /**
+     * The inputs to screen follow-up titles with ([fetchOffer]): like [nextPageRequest] but pool
+     * titles pass, so [offer] can tag them as follow-ups.
+     */
+    fun offerRequest(profile: FeedProfile, watch: FeedWatchSnapshot, queuedIds: Set<String>): FeedMixRequest =
         FeedMixRequest(
             pageIndex = pageIndex,
             seeds = seeds,
@@ -116,7 +123,7 @@ class FeedSessionPool internal constructor(
                 .filterValues { it > 0.0 }
                 .entries.sortedByDescending { it.value }
                 .map { it.key },
-            queuedIds = queuedIds + aliasesOf(candidates),
+            queuedIds = queuedIds,
             hiddenIds = profile.hiddenIds,
             watchStates = watch.states,
             watchedMode = watch.mode
@@ -133,7 +140,7 @@ class FeedSessionPool internal constructor(
         return screened(ranked, request)
     }
 
-    /** Titles found outside paging (follow-ups), screened like a page: [request] says what is queued, hidden and watched. */
+    /** Titles found outside paging (follow-ups), screened like a page: [request] ([offerRequest]) says what is queued, hidden and watched. */
     suspend fun fetchOffer(extra: List<FeedCandidate>, request: FeedMixRequest): List<FeedCandidate> =
         screened(extra, request)
 
@@ -146,10 +153,19 @@ class FeedSessionPool internal constructor(
         pageIndex++
     }
 
-    /** Adds fetched offers ([fetchOffer]); unlike [merge] it is no page, so it never marks the pool [dry]. */
+    /**
+     * Adds fetched offers ([fetchOffer]); unlike [merge] it is no page, so it never marks the pool
+     * [dry]. A title already in the pool stays as it is but takes the offer's follow-up anchor, the
+     * latest one winning, so it says "More like" that trailer.
+     */
     fun offer(titles: List<FeedCandidate>) {
         val known = aliasesOf(candidates)
-        candidates = (candidates + titles.filterNot { it.sharesAliasWith(known) }).dedupeByAlias()
+        val (pooled, fresh) = titles.partition { it.sharesAliasWith(known) }
+        val tagged = candidates.map { title ->
+            val anchor = pooled.firstOrNull { it.sharesAliasWith(title.ids) }?.followUpOf
+            if (anchor == null) title else title.copy(followUpOf = anchor)
+        }
+        candidates = (tagged + fresh).dedupeByAlias()
     }
 
     /** Every title in the pool, in the order it was added. */

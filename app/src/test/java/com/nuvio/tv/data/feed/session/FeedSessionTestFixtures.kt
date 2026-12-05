@@ -126,6 +126,7 @@ class FakeFeedItemResolver(
 ) : FeedItemResolver {
     var gate: CompletableDeferred<Unit>? = null
     val heights = mutableListOf<Int>()
+    val resolvedKeys = mutableListOf<String>()
     var inFlight = 0
         private set
     var maxInFlight = 0
@@ -133,6 +134,7 @@ class FakeFeedItemResolver(
 
     override suspend fun resolve(candidate: FeedCandidate, maxHeight: Int): FeedItem? {
         heights += maxHeight
+        resolvedKeys += feedLookupId(candidate)
         inFlight++
         maxInFlight = maxOf(maxInFlight, inFlight)
         try {
